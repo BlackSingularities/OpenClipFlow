@@ -1,12 +1,27 @@
-# OpenClipFlow
+<!-- header:start -->
+<h1 align="center">OpenClipFlow</h1>
 
-<!-- posters:start -->
 <p align="center">
-  <img src="docs/posters/android.png" alt="OpenClipFlow – Android" width="460">
+  <a href="https://redzikowski.com/portfolio/openclipflow"><img src="docs/readme/icon.png" alt="OpenClipFlow" width="128" height="128"></a>
 </p>
 
-<p align="center"><a href="https://redzikowski.com/portfolio/openclipflow">redzikowski.com/portfolio/openclipflow</a></p>
-<!-- posters:end -->
+<p align="center">
+  <strong>Montaż na telefonie z wieloma ścieżkami, przejściami, napisami i eksportem do 4K.</strong><br>
+  <em>Multi-track video editing on your phone with transitions, titles and export up to 4K.</em>
+</p>
+
+<p align="center">
+  <a href="https://redzikowski.com/portfolio/openclipflow"><img alt="download" src="https://img.shields.io/github/v/release/BlackSingularities/OpenClipFlow?label=download&color=fe7d37&filter=v*"></a>
+  <a href="https://buycoffee.to/adamredzikowski"><img alt="support buycoffee.to" src="https://img.shields.io/badge/support-buycoffee.to-ff5f5f"></a>
+  <img alt="Android 10+" src="https://img.shields.io/badge/Android-10%2B-34A853">
+</p>
+
+<p align="center">
+  <img src="docs/readme/screenshot-1.webp" alt="Edytor z osią czasu i podglądem" width="260">
+  <img src="docs/readme/screenshot-2.webp" alt="Lista projektów" width="260">
+  <img src="docs/readme/screenshot-3.webp" alt="OpenClipFlow – Oś czasu (Android)" width="260">
+</p>
+<!-- header:end -->
 
 Edytor wideo na Androida (10+) w Kotlinie i Jetpack Compose, z silnikiem **Media3 Transformer**. Interfejs w stylu [OpenPDF](https://github.com/BlackSingularities/OpenPDF): czarno-biały, z pigułkowymi przyciskami i panelami bocznymi.
 
@@ -55,3 +70,13 @@ Każdy wypchnięty tag `vX.Y.Z` buduje, testuje i publikuje podpisane wydanie na
 **Projekt i wykonanie: [redzikowski.com](https://redzikowski.com)**
 
 <a href="https://buycoffee.to/adamredzikowski" target="_blank"><img src="https://buycoffee.to/static/img/share/share-button-dark--pl.png" style="width: 351px; height: 92px" width="351" height="92" alt="Postaw kawę dla adamredzikowski na buycoffee.to"></a>
+
+## Plakaty
+
+<!-- posters:start -->
+<p align="center">
+  <img src="docs/posters/android.png" alt="OpenClipFlow – Android" width="460">
+</p>
+
+<p align="center"><a href="https://redzikowski.com/portfolio/openclipflow">redzikowski.com/portfolio/openclipflow</a></p>
+<!-- posters:end -->
