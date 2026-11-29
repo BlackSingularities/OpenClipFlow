@@ -11,12 +11,56 @@
       "title": "Montaż filmu *bez komputera*",
       "lead": "Kilka ścieżek wideo, dźwięku i napisów, przejścia między ujęciami, lektor z mikrofonu i eksport do 4K w 60 klatkach.",
       "shots": [
-        { "src": "../screenshots/android/03-projekty.png", "caption": "Projekty" },
-        { "src": "../screenshots/android/01-montaz.png", "caption": "Oś czasu" },
-        { "src": "../screenshots/android/02-eksport.png", "caption": "Eksport" }
+        {
+          "src": "../screenshots/android/03-projekty.png",
+          "caption": "Projekty"
+        },
+        {
+          "src": "../screenshots/android/01-montaz.png",
+          "caption": "Oś czasu"
+        },
+        {
+          "src": "../screenshots/android/02-eksport.png",
+          "caption": "Eksport"
+        }
       ],
-      "features": ["wiele ścieżek", "przejścia i układy ujęć", "napisy z animacją", "lektor i stop-klatka", "H.264 i H.265 do 4K", "formaty 16:9 i 9:16"],
-      "meta": "Android 10 lub nowszy"
+      "features": [
+        "wiele ścieżek",
+        "przejścia i układy ujęć",
+        "napisy z animacją",
+        "lektor i stop-klatka",
+        "H.264 i H.265 do 4K",
+        "formaty 16:9 i 9:16"
+      ],
+      "meta": "Android 10 lub nowszy",
+      "en": {
+        "file": "android-en.png",
+        "title": "Edit films *without a computer*",
+        "lead": "Several video, audio and subtitle tracks, transitions between shots, voice-over from the microphone and export up to 4K at 60 fps.",
+        "features": [
+          "multiple tracks",
+          "transitions and shot layouts",
+          "animated captions",
+          "voice-over and freeze frame",
+          "H.264 and H.265 up to 4K",
+          "16:9 and 9:16 formats"
+        ],
+        "meta": "Android 10 or newer",
+        "shots": [
+          {
+            "caption": "Projects"
+          },
+          {
+            "caption": "Timeline"
+          },
+          {
+            "caption": "Export"
+          }
+        ]
+      }
     }
-  ]
+  ],
+  "en": {
+    "label": "video editing on the phone"
+  }
 }
