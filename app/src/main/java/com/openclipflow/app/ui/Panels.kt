@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.LocalCafe
+import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddCircle
@@ -738,6 +739,7 @@ fun SettingsPanel(vm: EditorViewModel) {
                 ActionRow(Icons.Rounded.BugReport, com.openclipflow.app.feedback.FeedbackText.entryTitle, com.openclipflow.app.feedback.FeedbackText.entrySubtitle) { open() }
             }
             ActionRow(Icons.Rounded.LocalCafe, "Postaw kawę", "Wesprzyj rozwój na buycoffee.to") { vm.openUrl("https://buycoffee.to/adamredzikowski") }
+            ActionRow(Icons.Rounded.Payments, "PayPal", "Wesprzyj rozwój przez PayPal") { vm.openUrl("https://paypal.me/AdamRedzikowski") }
         }
     }
 }
