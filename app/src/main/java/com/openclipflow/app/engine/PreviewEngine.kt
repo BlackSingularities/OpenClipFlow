@@ -1,7 +1,8 @@
-@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class, androidx.media3.common.util.ExperimentalApi::class)
 
 package com.openclipflow.app.engine
 
+import com.openclipflow.app.tr
 import android.content.Context
 import android.util.Log
 import android.view.SurfaceView
@@ -57,7 +58,7 @@ class PreviewEngine(context: Context) {
             if (multiInput && !overlaysUnsupported) {
                 // Najczęściej: brak obsługi kompozytora wielu wejść – podgląd bez nakładek.
                 overlaysUnsupported = true
-                message = "Podgląd nakładek i przenikań niedostępny na tym urządzeniu – eksport je uwzględni"
+                message = tr("Podgląd nakładek i przenikań niedostępny na tym urządzeniu – eksport je uwzględni", "This device can't preview overlays and dissolves – the export will include them")
                 val p = lastProject
                 val s = lastSeq
                 if (p != null && s != null) {
@@ -65,7 +66,7 @@ class PreviewEngine(context: Context) {
                     load(p, s, currentPositionMs(), force = true)
                 }
             } else {
-                message = "Nie można odtworzyć podglądu: ${error.errorCodeName}"
+                message = tr("Nie można odtworzyć podglądu: ${error.errorCodeName}", "Can't play the preview: ${error.errorCodeName}")
             }
         }
     }
@@ -110,7 +111,7 @@ class PreviewEngine(context: Context) {
             CompositionFactory.build(app, project, previewSeq, multiLayer = !overlaysUnsupported, includeTitles = false)
         } catch (e: Exception) {
             Log.w(TAG, "Nie można zbudować kompozycji", e)
-            message = "Błąd kompozycji: ${e.message}"
+            message = tr("Błąd kompozycji: ${e.message}", "Composition error: ${e.message}")
             null
         }
         if (built == null) {
@@ -130,7 +131,7 @@ class PreviewEngine(context: Context) {
             p.playWhenReady = wasPlaying
         } catch (e: Exception) {
             Log.w(TAG, "setComposition", e)
-            message = "Błąd podglądu: ${e.message}"
+            message = tr("Błąd podglądu: ${e.message}", "Preview error: ${e.message}")
         }
     }
 

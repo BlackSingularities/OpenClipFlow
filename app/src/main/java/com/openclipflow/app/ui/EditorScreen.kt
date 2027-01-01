@@ -1,5 +1,6 @@
 package com.openclipflow.app.ui
 
+import com.openclipflow.app.tr
 import android.view.SurfaceView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
@@ -74,6 +75,9 @@ import androidx.compose.material.icons.rounded.Animation
 import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.MusicOff
 import androidx.compose.material.icons.rounded.Dashboard
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.EmojiEmotions
+import androidx.compose.material.icons.rounded.FileCopy
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PauseCircle
 import androidx.compose.material.icons.rounded.Stop
@@ -107,6 +111,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.openclipflow.app.PlatformActions
 import com.openclipflow.app.engine.ClipMotion
 import com.openclipflow.app.engine.TitleRenderer
+import com.openclipflow.app.export.ExportState
 import com.openclipflow.app.model.MediaKind
 import com.openclipflow.app.model.TimeFormat
 import com.openclipflow.app.model.TimelineOps
@@ -154,34 +159,36 @@ fun EditorScreen(vm: EditorViewModel, platform: PlatformActions) {
 @Composable
 private fun TopBar(vm: EditorViewModel) {
     DockBar(Modifier.fillMaxWidth().height(52.dp)) {
-        GlassIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "Projekty", size = 42.dp) { vm.closeEditor() }
+        GlassIconButton(Icons.AutoMirrored.Rounded.ArrowBack, tr("Projekty", "Projects"), size = 42.dp) { vm.closeEditor() }
         Column(
             Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable { vm.panel = PanelKind.PROJECT }.padding(horizontal = 6.dp, vertical = 2.dp),
         ) {
             Text(vm.project.name, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                "${vm.project.settings.aspect.label} · ${vm.project.settings.resolutionLabel} · ${vm.project.settings.fps} kl/s",
+                tr("${vm.project.settings.aspect.label} · ${vm.project.settings.resolutionLabel} · ${vm.project.settings.fps} kl/s", "${vm.project.settings.aspect.label} · ${vm.project.settings.resolutionLabel} · ${vm.project.settings.fps} fps"),
                 color = Palette.TextDim,
                 fontSize = 10.sp,
                 maxLines = 1,
             )
         }
-        GlassIconButton(Icons.AutoMirrored.Rounded.Undo, "Cofnij", size = 42.dp, enabled = vm.canUndo) { vm.undo() }
-        GlassIconButton(Icons.AutoMirrored.Rounded.Redo, "Ponów", size = 42.dp, enabled = vm.canRedo) { vm.redo() }
-        GlassIconButton(Icons.Rounded.Settings, "Ustawienia", size = 42.dp, badge = if (vm.updatePending) "1" else null) { vm.panel = PanelKind.SETTINGS }
-        val exporting = vm.exportState is ExportState.Running
+        GlassIconButton(Icons.AutoMirrored.Rounded.Undo, tr("Cofnij", "Undo"), size = 42.dp, enabled = vm.canUndo) { vm.undo() }
+        GlassIconButton(Icons.AutoMirrored.Rounded.Redo, tr("Ponów", "Redo"), size = 42.dp, enabled = vm.canRedo) { vm.redo() }
+        GlassIconButton(Icons.Rounded.Settings, tr("Ustawienia", "Settings"), size = 42.dp, badge = if (vm.updatePending) "1" else null) { vm.panel = PanelKind.SETTINGS }
+        // Stan przechwycony raz: lambda postępu jest wywoływana ponownie (semantyka, rysowanie) także po
+        // zakończeniu eksportu, gdy vm.exportState nie jest już Running.
+        val exporting = vm.exportState as? ExportState.Running
         Row(
             Modifier
                 .padding(start = 4.dp, end = 4.dp)
                 .clip(RoundedCornerShape(50))
                 .background(Color.White)
-                .reactive("Eksportuj film") { vm.panel = PanelKind.EXPORT }
+                .reactive(tr("Eksportuj film", "Export video")) { vm.panel = PanelKind.EXPORT }
                 .padding(horizontal = 14.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (exporting) {
+            if (exporting != null) {
                 CircularProgressIndicator(
-                    progress = { (vm.exportState as ExportState.Running).progress },
+                    progress = { exporting.progress },
                     color = Palette.Ink,
                     trackColor = Palette.Ink.copy(alpha = 0.15f),
                     strokeWidth = 2.dp,
@@ -191,7 +198,7 @@ private fun TopBar(vm: EditorViewModel) {
                 Icon(Icons.Rounded.Upload, null, tint = Palette.Ink, modifier = Modifier.size(17.dp))
             }
             Spacer(Modifier.width(6.dp))
-            Text("Eksport", color = Palette.Ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Text(tr("Eksport", "Export"), color = Palette.Ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
         }
     }
 }
@@ -215,9 +222,9 @@ private fun PreviewArea(vm: EditorViewModel, platform: PlatformActions, modifier
             PreviewOverlay(vm)
             if (p.clips.isEmpty()) {
                 Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Oś czasu jest pusta", color = Palette.TextDim, fontSize = 13.sp)
+                    Text(tr("Oś czasu jest pusta", "The timeline is empty"), color = Palette.TextDim, fontSize = 13.sp)
                     Spacer(Modifier.height(10.dp))
-                    PillButton("Dodaj filmy i zdjęcia", icon = Icons.Rounded.Add) { platform.pickMedia(ImportTarget.TIMELINE) }
+                    PillButton(tr("Dodaj filmy i zdjęcia", "Add videos and photos"), icon = Icons.Rounded.Add) { platform.pickMedia(ImportTarget.TIMELINE) }
                 }
             }
         }
@@ -255,7 +262,7 @@ private fun PreviewOverlay(vm: EditorViewModel) {
                     val hitTitle = v.project.titles.lastOrNull { it.startMs <= t && t < it.endMs && TitleRenderer.bounds(it, w, h).contains(down.position.x, down.position.y) }
                     if (hitTitle != null && hitTitle.id !in v.selection) v.select(hitTitle.id)
                     val title = v.selectedTitle?.takeIf { it.startMs <= t && t < it.endMs }
-                    val clip = if (title == null) v.selectedClip?.takeIf { it.startMs <= t && t < it.endMs && v.project.track(it.trackId)?.kind == TrackKind.VIDEO } else null
+                    val clip = if (title == null) v.selectedClip?.takeIf { it.startMs <= t && t < it.endMs && v.project.track(it.trackId)?.let { tr -> tr.kind == TrackKind.VIDEO && !tr.locked } == true } else null
                     var changed = false
                     var moved = false
                     do {
@@ -280,11 +287,13 @@ private fun PreviewOverlay(vm: EditorViewModel) {
                         } else if (clip != null && moved) {
                             v.editLive { pr ->
                                 val cur = pr.clip(clip.id) ?: return@editLive null
-                                val tr = cur.transform
+                                val at = v.localMs(cur)
+                                val tr = cur.transformAt(at)
                                 TimelineOps.replace(
                                     pr,
-                                    cur.copy(
-                                        transform = tr.copy(
+                                    cur.withPose(
+                                        at,
+                                        tr.copy(
                                             // Przesunięcie liczone względem obszaru układu (np. połowy ekranu).
                                             offsetX = (tr.offsetX + pan.x / (w * tr.region.w)).coerceIn(-1.5f, 1.5f),
                                             offsetY = (tr.offsetY + pan.y / (h * tr.region.h)).coerceIn(-1.5f, 1.5f),
@@ -349,7 +358,7 @@ private fun TransportBar(vm: EditorViewModel, fullscreen: Boolean, onFullscreen:
                     .weight(1f)
                     .clip(RoundedCornerShape(50))
                     .background(Palette.Record)
-                    .reactive("Zakończ nagrywanie") { vm.stopRecording() }
+                    .reactive(tr("Zakończ nagrywanie", "Stop recording")) { vm.stopRecording() }
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -363,25 +372,25 @@ private fun TransportBar(vm: EditorViewModel, fullscreen: Boolean, onFullscreen:
             Text(TimeFormat.short(vm.playheadMs), style = MonoDigits, color = Color.White, fontSize = 13.sp)
             Text("/ " + TimeFormat.short(vm.project.durationMs), style = MonoDigits, color = Palette.TextDim, fontSize = 10.sp)
         }
-        GlassIconButton(Icons.Rounded.SkipPrevious, "Poprzednie cięcie", size = 38.dp) { vm.jumpToEdge(false) }
-        GlassIconButton(Icons.Rounded.KeyboardArrowLeft, "Klatka wstecz", size = 38.dp, onLongPress = { vm.stepFrames(-10) }) { vm.stepFrames(-1) }
+        GlassIconButton(Icons.Rounded.SkipPrevious, tr("Poprzednie cięcie", "Previous cut"), size = 38.dp) { vm.jumpToEdge(false) }
+        GlassIconButton(Icons.Rounded.KeyboardArrowLeft, tr("Klatka wstecz", "Frame back"), size = 38.dp, onLongPress = { vm.stepFrames(-10) }) { vm.stepFrames(-1) }
         Spacer(Modifier.width(4.dp))
         GlassIconButton(
             if (vm.preview.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-            if (vm.preview.isPlaying) "Pauza" else "Odtwórz",
+            if (vm.preview.isPlaying) tr("Pauza", "Pause") else tr("Odtwórz", "Play"),
             size = 44.dp,
             active = true,
         ) { vm.togglePlay() }
         Spacer(Modifier.width(4.dp))
-        GlassIconButton(Icons.Rounded.KeyboardArrowRight, "Klatka naprzód", size = 38.dp, onLongPress = { vm.stepFrames(10) }) { vm.stepFrames(1) }
-        GlassIconButton(Icons.Rounded.SkipNext, "Następne cięcie", size = 38.dp) { vm.jumpToEdge(true) }
+        GlassIconButton(Icons.Rounded.KeyboardArrowRight, tr("Klatka naprzód", "Frame forward"), size = 38.dp, onLongPress = { vm.stepFrames(10) }) { vm.stepFrames(1) }
+        GlassIconButton(Icons.Rounded.SkipNext, tr("Następne cięcie", "Next cut"), size = 38.dp) { vm.jumpToEdge(true) }
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
-            GlassIconButton(Icons.Rounded.Bookmark, "Znacznik", size = 36.dp) { vm.toggleMarker() }
-            GlassIconButton(Icons.Rounded.ZoomOutMap, "Dopasuj oś czasu", size = 36.dp) {
+            GlassIconButton(Icons.Rounded.Bookmark, tr("Znacznik", "Marker"), size = 36.dp) { vm.toggleMarker() }
+            GlassIconButton(Icons.Rounded.ZoomOutMap, tr("Dopasuj oś czasu", "Fit timeline"), size = 36.dp) {
                 val d = vm.project.durationMs.coerceAtLeast(1000)
                 vm.zoom = (300f * 1000f / d).coerceIn(4f, 400f)
             }
-            GlassIconButton(if (fullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, "Pełny ekran", size = 36.dp, onClick = onFullscreen)
+            GlassIconButton(if (fullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, tr("Pełny ekran", "Full screen"), size = 36.dp, onClick = onFullscreen)
         }
     }
 }
@@ -394,60 +403,66 @@ private fun tools(vm: EditorViewModel, platform: PlatformActions): List<Tool> {
     val title = vm.selectedTitle
     return when {
         vm.selection.size > 1 -> listOf(
-            Tool(Icons.Rounded.CallSplit, "Podziel") { vm.splitAtPlayhead() },
-            Tool(Icons.Rounded.ContentCopy, "Duplikuj") { vm.duplicateSelection() },
-            Tool(Icons.Rounded.Deselect, "Odznacz") { vm.select(null) },
-            Tool(Icons.Rounded.Delete, "Usuń", danger = true) { vm.deleteSelection() },
+            Tool(Icons.Rounded.CallSplit, tr("Podziel", "Split")) { vm.splitAtPlayhead() },
+            Tool(Icons.Rounded.ContentCopy, tr("Duplikuj", "Duplicate")) { vm.duplicateSelection() },
+            Tool(Icons.Rounded.FileCopy, tr("Kopiuj", "Copy")) { vm.copySelection() },
+            Tool(Icons.Rounded.Deselect, tr("Odznacz", "Deselect")) { vm.select(null) },
+            Tool(Icons.Rounded.Delete, tr("Usuń", "Delete"), danger = true) { vm.deleteSelection() },
         )
         clip != null -> {
             val asset = vm.project.asset(clip.assetId)
             val track = vm.project.track(clip.trackId)
             val isVideoTrack = track?.kind == TrackKind.VIDEO
             buildList {
-                add(Tool(Icons.Rounded.CallSplit, "Podziel") { vm.splitAtPlayhead() })
-                if (asset?.kind != MediaKind.IMAGE) add(Tool(Icons.Rounded.Speed, "Prędkość", active = vm.panel == PanelKind.CLIP && vm.clipTab == ClipTab.SPEED) { vm.openClipPanel(ClipTab.SPEED) })
-                else add(Tool(Icons.Rounded.Speed, "Czas") { vm.openClipPanel(ClipTab.SPEED) })
-                if (asset?.hasAudio == true) add(Tool(Icons.Rounded.VolumeUp, "Dźwięk", active = vm.panel == PanelKind.CLIP && vm.clipTab == ClipTab.AUDIO) { vm.openClipPanel(ClipTab.AUDIO) })
+                add(Tool(Icons.Rounded.CallSplit, tr("Podziel", "Split")) { vm.splitAtPlayhead() })
+                if (asset?.kind != MediaKind.IMAGE) add(Tool(Icons.Rounded.Speed, tr("Prędkość", "Speed"), active = vm.panel == PanelKind.CLIP && vm.clipTab == ClipTab.SPEED) { vm.openClipPanel(ClipTab.SPEED) })
+                else add(Tool(Icons.Rounded.Speed, tr("Czas", "Time")) { vm.openClipPanel(ClipTab.SPEED) })
+                if (asset?.hasAudio == true) add(Tool(Icons.Rounded.VolumeUp, tr("Dźwięk", "Audio"), active = vm.panel == PanelKind.CLIP && vm.clipTab == ClipTab.AUDIO) { vm.openClipPanel(ClipTab.AUDIO) })
                 if (isVideoTrack) {
-                    add(Tool(Icons.Rounded.FilterVintage, "Filtry", active = vm.panel == PanelKind.CLIP && vm.clipTab == ClipTab.FILTER) { vm.openClipPanel(ClipTab.FILTER) })
-                    add(Tool(Icons.Rounded.Tune, "Korekcja", active = vm.panel == PanelKind.CLIP && vm.clipTab == ClipTab.ADJUST) { vm.openClipPanel(ClipTab.ADJUST) })
-                    add(Tool(Icons.Rounded.Crop, "Kadr", active = vm.panel == PanelKind.CLIP && vm.clipTab == ClipTab.TRANSFORM) { vm.openClipPanel(ClipTab.TRANSFORM) })
-                    add(Tool(Icons.Rounded.Animation, "Przejścia", active = vm.panel == PanelKind.CLIP && vm.clipTab == ClipTab.TRANSITION) { vm.openClipPanel(ClipTab.TRANSITION) })
+                    add(Tool(Icons.Rounded.FilterVintage, tr("Filtry", "Filters"), active = vm.panel == PanelKind.CLIP && vm.clipTab == ClipTab.FILTER) { vm.openClipPanel(ClipTab.FILTER) })
+                    add(Tool(Icons.Rounded.Tune, tr("Korekcja", "Adjust"), active = vm.panel == PanelKind.CLIP && vm.clipTab == ClipTab.ADJUST) { vm.openClipPanel(ClipTab.ADJUST) })
+                    add(Tool(Icons.Rounded.Crop, tr("Kadr", "Framing"), active = vm.panel == PanelKind.CLIP && vm.clipTab == ClipTab.TRANSFORM) { vm.openClipPanel(ClipTab.TRANSFORM) })
+                    add(Tool(Icons.Rounded.Animation, tr("Przejścia", "Transitions"), active = vm.panel == PanelKind.CLIP && vm.clipTab == ClipTab.TRANSITION) { vm.openClipPanel(ClipTab.TRANSITION) })
                 }
                 if (isVideoTrack) {
-                    add(Tool(Icons.Rounded.Dashboard, "Układ") { vm.openClipPanel(ClipTab.TRANSFORM) })
-                    add(Tool(Icons.Rounded.PauseCircle, "Stop-klatka") { vm.freezeFrame() })
+                    add(Tool(Icons.Rounded.Dashboard, tr("Układ", "Layout")) { vm.openClipPanel(ClipTab.TRANSFORM) })
+                    add(Tool(Icons.Rounded.PauseCircle, tr("Stop-klatka", "Freeze frame")) { vm.freezeFrame() })
                 }
-                if (isVideoTrack && asset?.kind == MediaKind.VIDEO && asset.hasAudio && !clip.muted) add(Tool(Icons.Rounded.MusicOff, "Odłącz audio") { vm.detachAudio() })
-                add(Tool(Icons.Rounded.ContentCopy, "Duplikuj") { vm.duplicateSelection() })
-                add(Tool(Icons.Rounded.FindReplace, "Podmień") {
+                if (isVideoTrack && asset?.kind == MediaKind.VIDEO && asset.hasAudio && !clip.muted) add(Tool(Icons.Rounded.MusicOff, tr("Odłącz audio", "Detach audio")) { vm.detachAudio() })
+                add(Tool(Icons.Rounded.ContentCopy, tr("Duplikuj", "Duplicate")) { vm.duplicateSelection() })
+                add(Tool(Icons.Rounded.FileCopy, tr("Kopiuj", "Copy")) { vm.copySelection() })
+                if (vm.canPaste) add(Tool(Icons.Rounded.ContentPaste, tr("Wklej", "Paste")) { vm.paste() })
+                add(Tool(Icons.Rounded.FindReplace, tr("Podmień", "Replace")) {
                     vm.replaceClipId = clip.id
                     platform.pickMedia(ImportTarget.REPLACE, if (track?.kind == TrackKind.AUDIO) arrayOf("audio/*", "video/*") else arrayOf("video/*", "image/*"))
                 })
-                add(Tool(Icons.Rounded.Delete, "Usuń", danger = true) { vm.deleteSelection() })
+                add(Tool(Icons.Rounded.Delete, tr("Usuń", "Delete"), danger = true) { vm.deleteSelection() })
             }
         }
         title != null -> listOf(
-            Tool(Icons.Rounded.Edit, "Edytuj", active = vm.panel == PanelKind.TITLE) { vm.panel = PanelKind.TITLE },
-            Tool(Icons.Rounded.CallSplit, "Podziel") { vm.splitAtPlayhead() },
-            Tool(Icons.Rounded.ContentCopy, "Duplikuj") { vm.duplicateSelection() },
-            Tool(Icons.Rounded.Delete, "Usuń", danger = true) { vm.deleteSelection() },
+            Tool(Icons.Rounded.Edit, tr("Edytuj", "Edit"), active = vm.panel == PanelKind.TITLE) { vm.panel = PanelKind.TITLE },
+            Tool(Icons.Rounded.CallSplit, tr("Podziel", "Split")) { vm.splitAtPlayhead() },
+            Tool(Icons.Rounded.ContentCopy, tr("Duplikuj", "Duplicate")) { vm.duplicateSelection() },
+            Tool(Icons.Rounded.FileCopy, tr("Kopiuj", "Copy")) { vm.copySelection() },
+            Tool(Icons.Rounded.Delete, tr("Usuń", "Delete"), danger = true) { vm.deleteSelection() },
         )
-        else -> listOf(
-            Tool(Icons.Rounded.Add, "Dodaj") { platform.pickMedia(ImportTarget.TIMELINE) },
-            Tool(Icons.Rounded.PhotoLibrary, "Biblioteka", active = vm.panel == PanelKind.MEDIA) { vm.panel = PanelKind.MEDIA },
-            Tool(Icons.Rounded.TextFields, "Tekst") { vm.addTitle() },
-            Tool(Icons.Rounded.AudioFile, "Muzyka") { platform.pickMedia(ImportTarget.TIMELINE, arrayOf("audio/*")) },
-            Tool(Icons.Rounded.PictureInPicture, "Wideo 2") { platform.pickMedia(ImportTarget.OVERLAY, arrayOf("video/*", "image/*")) },
-            Tool(Icons.Rounded.Dashboard, "Układ") { vm.layoutChooser = true },
-            Tool(Icons.Rounded.Mic, "Lektor", danger = vm.recording) { if (vm.recording) vm.stopRecording() else platform.withMicrophone { vm.startRecording() } },
-            Tool(Icons.Rounded.PauseCircle, "Stop-klatka") { vm.freezeFrame() },
-            Tool(Icons.Rounded.CallSplit, "Podziel") { vm.splitTool() },
-            Tool(Icons.Rounded.Layers, "Ścieżki", active = vm.panel == PanelKind.TRACKS) { vm.panel = PanelKind.TRACKS },
+        else -> listOfNotNull(
+            Tool(Icons.Rounded.Add, tr("Dodaj", "Add")) { platform.pickMedia(ImportTarget.TIMELINE) },
+            Tool(Icons.Rounded.PhotoLibrary, tr("Biblioteka", "Library"), active = vm.panel == PanelKind.MEDIA) { vm.panel = PanelKind.MEDIA },
+            Tool(Icons.Rounded.TextFields, tr("Tekst", "Text")) { vm.addTitle() },
+            Tool(Icons.Rounded.ContentPaste, tr("Wklej", "Paste")) { vm.paste() }.takeIf { vm.canPaste },
+            Tool(Icons.Rounded.EmojiEmotions, tr("Naklejki", "Stickers")) { vm.stickerChooser = true },
+            Tool(Icons.Rounded.AudioFile, tr("Muzyka", "Music")) { platform.pickMedia(ImportTarget.TIMELINE, arrayOf("audio/*")) },
+            Tool(Icons.Rounded.PictureInPicture, tr("Wideo 2", "Video 2")) { platform.pickMedia(ImportTarget.OVERLAY, arrayOf("video/*", "image/*")) },
+            Tool(Icons.Rounded.Dashboard, tr("Układ", "Layout")) { vm.layoutChooser = true },
+            Tool(Icons.Rounded.Mic, tr("Lektor", "Voice-over"), danger = vm.recording) { if (vm.recording) vm.stopRecording() else platform.withMicrophone { vm.startRecording() } },
+            Tool(Icons.Rounded.PauseCircle, tr("Stop-klatka", "Freeze frame")) { vm.freezeFrame() },
+            Tool(Icons.Rounded.CallSplit, tr("Podziel", "Split")) { vm.splitTool() },
+            Tool(Icons.Rounded.Layers, tr("Ścieżki", "Tracks"), active = vm.panel == PanelKind.TRACKS) { vm.panel = PanelKind.TRACKS },
             Tool(Icons.Rounded.AspectRatio, "Format", active = vm.panel == PanelKind.PROJECT) { vm.panel = PanelKind.PROJECT },
-            Tool(Icons.Rounded.SpaceBar, "Usuń luki") { vm.closeGaps() },
-            Tool(Icons.Rounded.CameraAlt, "Zapisz klatkę") { vm.saveFrame() },
-            Tool(Icons.Rounded.LinearScale, "Zaznacz wszystko") { vm.selectAll() },
+            Tool(Icons.Rounded.SpaceBar, tr("Usuń luki", "Close gaps")) { vm.closeGaps() },
+            Tool(Icons.Rounded.CameraAlt, tr("Zapisz klatkę", "Save frame")) { vm.saveFrame() },
+            Tool(Icons.Rounded.LinearScale, tr("Zaznacz wszystko", "Select all")) { vm.selectAll() },
         )
     }
 }

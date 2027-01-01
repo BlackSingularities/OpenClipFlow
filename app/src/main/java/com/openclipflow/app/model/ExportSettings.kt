@@ -1,13 +1,14 @@
 package com.openclipflow.app.model
 
+import com.openclipflow.app.tr
 import kotlinx.serialization.Serializable
 
 @Serializable
 enum class ExportQuality(val label: String, val bitsPerPixel: Float) {
-    SMALL("Mały plik", 0.05f),
-    BALANCED("Zrównoważona", 0.09f),
-    HIGH("Wysoka", 0.14f),
-    MAX("Maksymalna", 0.22f),
+    SMALL(tr("Mały plik", "Small file"), 0.05f),
+    BALANCED(tr("Zrównoważona", "Balanced"), 0.09f),
+    HIGH(tr("Wysoka", "High"), 0.14f),
+    MAX(tr("Maksymalna", "Maximum"), 0.22f),
 }
 
 @Serializable
@@ -17,7 +18,11 @@ enum class VideoCodec(val label: String, val mime: String) {
 }
 
 @Serializable
-enum class ExportFormat(val label: String) { VIDEO("Wideo MP4"), AUDIO("Tylko dźwięk M4A") }
+enum class ExportFormat(val label: String) { VIDEO(tr("Wideo MP4", "MP4 video")), AUDIO(tr("Tylko dźwięk M4A", "M4A audio only")) }
+
+/** Nagrania HDR: zachowanie pełnej jasności (gdy pozwala na to kodek i montaż) albo zamiana na zwykły obraz. */
+@Serializable
+enum class HdrMode(val label: String) { KEEP(tr("Zachowaj HDR", "Keep HDR")), SDR(tr("Zamień na SDR", "Convert to SDR")) }
 
 /** Ustawienia eksportu; rozdzielczość 0 = jak w projekcie. */
 @Serializable
@@ -28,6 +33,7 @@ data class ExportSettings(
     val codec: VideoCodec = VideoCodec.H264,
     val format: ExportFormat = ExportFormat.VIDEO,
     val audioBitrate: Int = 192_000,
+    val hdr: HdrMode = HdrMode.KEEP,
 ) {
     fun resolve(seq: SequenceSettings): SequenceSettings =
         seq.copy(shortSide = if (shortSide > 0) shortSide else seq.shortSide, fps = if (fps > 0) fps else seq.fps)

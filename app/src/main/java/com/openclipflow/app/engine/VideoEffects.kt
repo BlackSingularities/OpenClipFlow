@@ -10,6 +10,7 @@ import androidx.media3.effect.HslAdjustment
 import androidx.media3.effect.MatrixTransformation
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.RgbMatrix
+import androidx.media3.effect.SingleColorLut
 import com.openclipflow.app.model.Clip
 import com.openclipflow.app.model.ColorAdjust
 import com.openclipflow.app.model.FilterPreset
@@ -44,6 +45,9 @@ object VideoEffects {
      * [overlay] – klip ścieżki nakładek (przejścia robi tam krycie w kompozytorze).
      */
     fun forClip(clip: Clip, timing: ClipTiming, outW: Int, outH: Int, overlay: Boolean): List<Effect> = buildList {
+        // Tło znika przed zmianą kolorów – inaczej filtr przesunąłby wybraną barwę.
+        clip.chroma?.let { add(ChromaKeyEffect(it)) }
+        Library.lut(clip.lut)?.let { if (clip.lutStrength > 0.001f) add(SingleColorLut.createFromCube(CubeLut.blend(it, clip.lutStrength))) }
         filterMatrix(clip.filter, clip.filterStrength)?.let { m -> add(StaticRgb(m)) }
         addAll(colorEffects(clip.color))
         // Klip najpierw trafia do swojego obszaru kadru (cały kadr albo część – układy ekranu),
@@ -58,7 +62,7 @@ object VideoEffects {
                 if (clip.transform.fill) Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP else Presentation.LAYOUT_SCALE_TO_FIT,
             ),
         )
-        val needsMotion = !clip.transform.copy(region = com.openclipflow.app.model.Frame.FULL, fill = false).isIdentity ||
+        val needsMotion = !clip.transform.copy(region = com.openclipflow.app.model.Frame.FULL, fill = false).isIdentity || clip.keyframes.isNotEmpty() ||
             clip.transitionIn == Transition.ZOOM || clip.transitionOut == Transition.ZOOM ||
             clip.transitionIn == Transition.SLIDE || clip.transitionOut == Transition.SLIDE
         if (needsMotion) add(ClipMotion(clip, timing, rw.toFloat() / rh))
@@ -242,7 +246,7 @@ class ClipMotion(private val clip: Clip, private val timing: ClipTiming, private
 
     companion object {
         fun compute(clip: Clip, localUs: Long, durationUs: Long, aspect: Float, m: Matrix = Matrix()): Matrix {
-            val t = clip.transform
+            val t = clip.transformAt(localUs / 1000)
             val p = if (durationUs <= 0) 0f else (localUs.toFloat() / durationUs).coerceIn(0f, 1f)
             var scale = t.scale
             var dx = t.offsetX * 2f

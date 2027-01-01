@@ -1,5 +1,6 @@
 package com.openclipflow.app.ui.components
 
+import com.openclipflow.app.tr
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -127,7 +128,7 @@ fun Panel(
                 Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 actions()
                 Spacer(Modifier.width(6.dp))
-                GlassIconButton(Icons.Rounded.Close, "Zamknij", size = 38.dp, onClick = onClose)
+                GlassIconButton(Icons.Rounded.Close, tr("Zamknij", "Close"), size = 38.dp, onClick = onClose)
             }
             Column(
                 Modifier
@@ -163,7 +164,7 @@ fun Group(
             if (collapsible) {
                 Icon(
                     Icons.Rounded.ExpandMore,
-                    if (expanded) "Zwiń sekcję $title" else "Rozwiń sekcję $title",
+                    if (expanded) tr("Zwiń sekcję $title", "Collapse $title") else tr("Rozwiń sekcję $title", "Expand $title"),
                     tint = Palette.Amber,
                     modifier = Modifier.size(18.dp).rotate(if (expanded) 0f else -90f),
                 )
@@ -251,7 +252,7 @@ fun SliderRow(
                 Text(format(value), style = MonoDigits, fontSize = 12.sp, color = Color.White)
                 if (default != null && value != default) {
                     Spacer(Modifier.width(4.dp))
-                    Icon(Icons.Rounded.Refresh, "Przywróć", tint = Palette.TextDim, modifier = Modifier.size(13.dp))
+                    Icon(Icons.Rounded.Refresh, tr("Przywróć", "Reset"), tint = Palette.TextDim, modifier = Modifier.size(13.dp))
                 }
             }
         }

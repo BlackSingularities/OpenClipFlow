@@ -106,6 +106,8 @@ android {
     }
     testOptions {
         unitTests.isReturnDefaultValues = true
+        // Testy sprawdzają polskie nazwy niezależnie od języka komputera (CI jest po angielsku).
+        unitTests.all { it.systemProperty("user.language", "pl") }
     }
 }
 

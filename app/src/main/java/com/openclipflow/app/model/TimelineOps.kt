@@ -1,5 +1,6 @@
 package com.openclipflow.app.model
 
+import com.openclipflow.app.tr
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -125,7 +126,7 @@ object TimelineOps {
     }
 
     fun nextTrackName(p: Project, kind: TrackKind): String {
-        val base = if (kind == TrackKind.VIDEO) "Wideo" else "Dźwięk"
+        val base = if (kind == TrackKind.VIDEO) tr("Wideo", "Video") else tr("Dźwięk", "Audio")
         var n = p.tracks.count { it.kind == kind } + 1
         while (p.tracks.any { it.name == "$base $n" }) n++
         return "$base $n"
@@ -138,9 +139,17 @@ object TimelineOps {
     fun removeTrack(p: Project, trackId: String): Project? {
         if (trackId == p.mainTrack.id) return null
         val t = p.track(trackId) ?: return null
+        if (t.locked) return null
         if (t.kind == TrackKind.AUDIO && p.audioTracks.size <= 1) return null
         return p.copy(tracks = p.tracks - t, clips = p.clips.filter { it.trackId != trackId })
     }
+
+    // ---------------------------------------------------------------- blokada
+
+    fun isLocked(p: Project, c: Clip): Boolean = p.track(c.trackId)?.locked == true
+
+    /** Klip, który wolno zmieniać (istnieje i leży na odblokowanej ścieżce). */
+    private fun editable(p: Project, clipId: String): Clip? = p.clip(clipId)?.takeIf { !isLocked(p, it) }
 
     // ---------------------------------------------------------------- cięcie i przycinanie
 
@@ -157,7 +166,7 @@ object TimelineOps {
             transitionIn = Transition.NONE,
             audioFadeInMs = 0,
             dissolveInMs = 0,
-        )
+        ).shiftKeyframes(-offset)
         return p.copy(clips = p.clips.map { if (it.id == clipId) left else it } + right)
     }
 
@@ -181,7 +190,7 @@ object TimelineOps {
 
     /** Przesuwa lewą krawędź klipu (zmienia też punkt wejścia w źródle). */
     fun trimStart(p: Project, clipId: String, newStartMs: Long): Project? {
-        val c = p.clip(clipId) ?: return null
+        val c = editable(p, clipId) ?: return null
         val still = p.asset(c.assetId)?.isStill == true
         val prevEnd = p.clipsOn(c.trackId).filter { it.id != c.id && it.endMs <= c.startMs }.maxOfOrNull { it.endMs } ?: 0L
         // Najdalej w lewo: koniec poprzedniego klipu i początek materiału źródłowego.
@@ -190,13 +199,13 @@ object TimelineOps {
         val delta = start - c.startMs
         if (delta == 0L) return p
         val sourceIn = if (still) 0L else max(0L, c.sourceInMs + (delta * c.speed).roundToLong())
-        val updated = c.copy(startMs = start, durationMs = c.endMs - start, sourceInMs = sourceIn)
+        val updated = c.copy(startMs = start, durationMs = c.endMs - start, sourceInMs = sourceIn).shiftKeyframes(-delta)
         return replace(p, updated)
     }
 
     /** Przesuwa prawą krawędź klipu. */
     fun trimEnd(p: Project, clipId: String, newEndMs: Long): Project? {
-        val c = p.clip(clipId) ?: return null
+        val c = editable(p, clipId) ?: return null
         val nextStart = p.clipsOn(c.trackId).filter { it.id != c.id && it.startMs >= c.endMs }.minOfOrNull { it.startMs } ?: Long.MAX_VALUE
         val limit = sourceLimit(p, c)
         val sourceMax = if (limit == null) Long.MAX_VALUE else c.startMs + ((limit - c.sourceInMs) / c.speed).roundToLong()
@@ -206,7 +215,7 @@ object TimelineOps {
 
     /** Ustawia długość wprost (zdjęcia, napisy wpisane liczbą); przesuwa kolejne klipy na głównej ścieżce. */
     fun setDuration(p: Project, clipId: String, durationMs: Long): Project? {
-        val c = p.clip(clipId) ?: return null
+        val c = editable(p, clipId) ?: return null
         val limit = sourceLimit(p, c)
         val maxDur = if (limit == null) Long.MAX_VALUE else ((limit - c.sourceInMs) / c.speed).roundToLong()
         val d = durationMs.coerceIn(MIN_CLIP_MS, max(MIN_CLIP_MS, maxDur))
@@ -235,15 +244,62 @@ object TimelineOps {
     }
 
     fun setSpeed(p: Project, clipId: String, speed: Float): Project? {
-        val c = p.clip(clipId) ?: return null
+        val c = editable(p, clipId) ?: return null
         val s = speed.coerceIn(MIN_SPEED, MAX_SPEED)
         val still = p.asset(c.assetId)?.isStill == true
         if (still) return replace(p, c.copy(speed = 1f))
         val sourceDur = c.sourceDurationMs
         val newDuration = max(MIN_CLIP_MS, (sourceDur / s).roundToLong())
         return resizeWithRipple(p, c.copy(speed = s), newDuration).let { out ->
-            out.copy(clips = out.clips.map { if (it.id == c.id) it.copy(speed = s) else it })
+            out.copy(clips = out.clips.map { if (it.id == c.id) it.copy(speed = s, keyframes = it.keyframes.map { k -> k.copy(atMs = (k.atMs * c.speed / s).roundToLong()) }) else it })
         }
+    }
+
+    /**
+     * Płynna zmiana tempa: klip staje się ciągiem krótkich odcinków o stopniowo zmienianej
+     * prędkości wg [points] (mnożniki rozłożone równo na materiale źródłowym). Null, gdy klip jest
+     * za krótki albo wydłużony nie mieści się przed następnym poza główną ścieżką.
+     */
+    fun speedRamp(p: Project, clipId: String, points: List<Float>): Pair<Project, Set<String>>? {
+        val c = editable(p, clipId) ?: return null
+        if (points.size < 2 || p.asset(c.assetId)?.isStill != false) return null
+        val source = c.sourceDurationMs
+        val n = (source / 300).coerceIn(0, 12).toInt()
+        if (n < 3) return null
+        val parts = mutableListOf<Clip>()
+        var start = c.startMs
+        for (i in 0 until n) {
+            val from = source * i / n
+            val len = source * (i + 1) / n - from
+            val pos = (i + 0.5f) / n * (points.size - 1)
+            val k = pos.toInt().coerceAtMost(points.size - 2)
+            val s = (points[k] + (points[k + 1] - points[k]) * (pos - k)).coerceIn(MIN_SPEED, MAX_SPEED)
+            // W dół, żeby odcinek nigdy nie sięgał poza swój materiał.
+            val dur = (len / s).toLong().coerceAtLeast(1)
+            val first = i == 0
+            val last = i == n - 1
+            parts += c.copy(
+                id = if (first) c.id else newId(),
+                startMs = start,
+                durationMs = dur,
+                sourceInMs = c.sourceInMs + from,
+                speed = s,
+                transitionIn = if (first) c.transitionIn else Transition.NONE,
+                transitionOut = if (last) c.transitionOut else Transition.NONE,
+                audioFadeInMs = if (first) c.audioFadeInMs else 0,
+                audioFadeOutMs = if (last) c.audioFadeOutMs else 0,
+                dissolveInMs = if (first) c.dissolveInMs else 0,
+                // Animacja liczona od początku każdego odcinka skakałaby na łączeniach.
+                transform = c.transform.copy(kenBurns = KenBurns.NONE),
+                keyframes = c.keyframes.map { it.copy(atMs = ((it.atMs * c.speed - from) / s).roundToLong()) }.distinctBy { it.atMs },
+            )
+            start += dur
+        }
+        val delta = start - c.endMs
+        val ripple = c.trackId == p.mainTrack.id
+        if (!ripple && !isFree(p, c.trackId, c.startMs, start, setOf(c.id))) return null
+        val rest = p.clips.filter { it.id != c.id }.map { if (ripple && it.trackId == c.trackId && it.startMs >= c.endMs) it.copy(startMs = it.startMs + delta) else it }
+        return p.copy(clips = rest + parts) to parts.map { it.id }.toSet()
     }
 
     // ---------------------------------------------------------------- przesuwanie
@@ -253,7 +309,7 @@ object TimelineOps {
      * do najbliższego wolnego miejsca. Zwraca null, gdy ścieżka nie przyjmuje materiału.
      */
     fun move(p: Project, clipId: String, newStartMs: Long, trackId: String = p.clip(clipId)?.trackId ?: ""): Project? {
-        val c = p.clip(clipId) ?: return null
+        val c = editable(p, clipId) ?: return null
         val track = p.track(trackId) ?: return null
         val asset = p.asset(c.assetId) ?: return null
         if (!accepts(track, asset, c) || track.locked) return null
@@ -264,7 +320,7 @@ object TimelineOps {
     /** Przesuwa kilka klipów o tę samą różnicę czasu (bez zmiany ścieżek). */
     fun moveGroup(p: Project, ids: Set<String>, deltaMs: Long): Project? {
         val chosen = p.clips.filter { it.id in ids }
-        if (chosen.isEmpty()) return null
+        if (chosen.isEmpty() || chosen.any { isLocked(p, it) }) return null
         val minStart = chosen.minOf { it.startMs }
         val d = max(deltaMs, -minStart)
         val moved = chosen.map { it.copy(startMs = it.startMs + d) }
@@ -276,10 +332,10 @@ object TimelineOps {
 
     // ---------------------------------------------------------------- usuwanie
 
-    /** Usuwa klipy; [ripple] dosuwa dalsze klipy tej samej ścieżki w miejsce usuniętych. */
+    /** Usuwa klipy (bez tych na zablokowanych ścieżkach); [ripple] dosuwa dalsze klipy tej samej ścieżki. */
     fun delete(p: Project, ids: Set<String>, ripple: Boolean): Project {
-        val removed = p.clips.filter { it.id in ids }
-        var clips = p.clips.filter { it.id !in ids }
+        val removed = p.clips.filter { it.id in ids && !isLocked(p, it) }
+        var clips = p.clips - removed.toSet()
         if (ripple) {
             removed.sortedByDescending { it.startMs }.forEach { r ->
                 clips = clips.map {
@@ -293,6 +349,7 @@ object TimelineOps {
 
     /** Usuwa przerwy między klipami na ścieżce. */
     fun closeGaps(p: Project, trackId: String): Project {
+        if (p.track(trackId)?.locked == true) return p
         var cursor = 0L
         val packed = p.clipsOn(trackId).map { c -> c.copy(startMs = cursor).also { cursor += c.durationMs } }
         val byId = packed.associateBy { it.id }
@@ -302,7 +359,7 @@ object TimelineOps {
     // ---------------------------------------------------------------- powielanie i audio
 
     fun duplicate(p: Project, ids: Set<String>): Pair<Project, Set<String>>? {
-        val chosen = p.clips.filter { it.id in ids }.sortedBy { it.startMs }
+        val chosen = p.clips.filter { it.id in ids && !isLocked(p, it) }.sortedBy { it.startMs }
         val titles = p.titles.filter { it.id in ids }
         if (chosen.isEmpty() && titles.isEmpty()) return null
         var out = p
@@ -328,9 +385,45 @@ object TimelineOps {
         return out to created
     }
 
+    /**
+     * Wkleja skopiowane elementy od chwili [atMs], zachowując odstępy między nimi. Klip wraca na swoją
+     * ścieżkę (albo pierwszą pasującą), w najbliższe wolne miejsce; brakujące pliki dochodzą do biblioteki.
+     */
+    fun paste(p: Project, clips: List<Clip>, titles: List<TitleClip>, assets: List<MediaAsset>, atMs: Long): Pair<Project, Set<String>>? {
+        val origin = (clips.map { it.startMs } + titles.map { it.startMs }).minOrNull() ?: return null
+        var out = p
+        val created = mutableSetOf<String>()
+        clips.sortedBy { it.startMs }.forEach { c ->
+            val asset = out.assets.firstOrNull { it.id == c.assetId } ?: assets.firstOrNull { it.id == c.assetId } ?: return@forEach
+            val fits = { t: Track -> !t.locked && accepts(t, asset, c) }
+            val track = out.track(c.trackId)?.takeIf(fits) ?: out.tracks.firstOrNull(fits) ?: return@forEach
+            val start = nearestFreeStart(out, track.id, atMs + c.startMs - origin, c.durationMs) ?: return@forEach
+            val copy = c.copy(id = newId(), trackId = track.id, startMs = start)
+            out = out.copy(assets = if (out.asset(asset.id) == null) out.assets + asset else out.assets, clips = out.clips + copy)
+            created += copy.id
+        }
+        titles.forEach { t ->
+            val copy = t.copy(id = newId(), startMs = max(0L, atMs + t.startMs - origin))
+            out = out.copy(titles = out.titles + copy)
+            created += copy.id
+        }
+        return if (created.isEmpty()) null else out to created
+    }
+
+    /** Przedziały, w których gra głos: klipy słyszalnych ścieżek audio bez przyciszania. */
+    fun voiceWindows(p: Project): List<LongRange> {
+        val voice = p.audioTracks.filter { !it.muted && !it.duck }.map { it.id }.toSet()
+        val out = mutableListOf<LongRange>()
+        p.clips.filter { it.trackId in voice && !it.muted && it.volume > 0f }.sortedBy { it.startMs }.forEach { c ->
+            val last = out.lastOrNull()
+            if (last != null && c.startMs <= last.last) out[out.size - 1] = last.first..max(last.last, c.endMs) else out += c.startMs..c.endMs
+        }
+        return out
+    }
+
     /** Kopiuje dźwięk klipu wideo na ścieżkę audio i wycisza oryginał (montaż J/L, osobna obróbka). */
     fun detachAudio(p: Project, clipId: String): Pair<Project, Clip>? {
-        val c = p.clip(clipId) ?: return null
+        val c = editable(p, clipId) ?: return null
         val asset = p.asset(c.assetId) ?: return null
         if (asset.kind != MediaKind.VIDEO || !asset.hasAudio || c.muted) return null
         var base = p
@@ -346,6 +439,9 @@ object TimelineOps {
             filter = FilterPreset.NONE,
             color = ColorAdjust(),
             transform = Transform(),
+            keyframes = emptyList(),
+            chroma = null,
+            lut = "",
         )
         val clips = base.clips.map { if (it.id == c.id) it.copy(muted = true) else it } + audio
         return base.copy(clips = clips) to audio
@@ -458,7 +554,7 @@ object TimelineOps {
             if (clip.startMs < cursor) {
                 val cut = cursor - clip.startMs
                 if (clip.durationMs - cut < MIN_CLIP_MS) return@forEach
-                clip = clip.copy(startMs = cursor, durationMs = clip.durationMs - cut, sourceInMs = clip.sourceInMs + (cut * clip.speed).roundToLong())
+                clip = clip.copy(startMs = cursor, durationMs = clip.durationMs - cut, sourceInMs = clip.sourceInMs + (cut * clip.speed).roundToLong()).shiftKeyframes(-cut)
             }
             if (clip.startMs > cursor) out += Segment.Gap(clip.startMs - cursor)
             out += Segment.Item(clip)

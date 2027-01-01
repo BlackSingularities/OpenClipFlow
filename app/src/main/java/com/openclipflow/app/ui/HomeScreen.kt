@@ -1,5 +1,6 @@
 package com.openclipflow.app.ui
 
+import com.openclipflow.app.tr
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -95,9 +96,9 @@ fun HomeScreen(vm: EditorViewModel, platform: PlatformActions) {
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text("OpenClipFlow", fontSize = 30.sp, fontWeight = FontWeight.Black, color = Color.White)
-                        Text("Montuj, tnij, dodawaj napisy i eksportuj filmy", fontSize = 13.sp, color = Palette.TextDim)
+                        Text(tr("Montuj, tnij, dodawaj napisy i eksportuj filmy", "Edit, cut, add titles and export videos"), fontSize = 13.sp, color = Palette.TextDim)
                     }
-                    RoundIcon(Icons.Rounded.Settings, "Ustawienia", badge = if (vm.updatePending) "1" else null) { vm.panel = PanelKind.SETTINGS }
+                    RoundIcon(Icons.Rounded.Settings, tr("Ustawienia", "Settings"), badge = if (vm.updatePending) "1" else null) { vm.panel = PanelKind.SETTINGS }
                 }
             }
             item(span = { GridItemSpan(maxLineSpan) }) { UpdateBanner(vm) }
@@ -108,28 +109,28 @@ fun HomeScreen(vm: EditorViewModel, platform: PlatformActions) {
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(22.dp))
                             .background(Color.White)
-                            .reactive("Nowy projekt z filmów") { platform.pickMedia(ImportTarget.NEW_PROJECT) }
+                            .reactive(tr("Nowy projekt z filmów", "New project from videos")) { platform.pickMedia(ImportTarget.NEW_PROJECT) }
                             .padding(horizontal = 20.dp, vertical = 18.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(Icons.Rounded.Add, null, tint = Palette.Ink, modifier = Modifier.size(30.dp))
                         Spacer(Modifier.width(14.dp))
                         Column {
-                            Text("Nowy projekt", color = Palette.Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                            Text("Wybierz filmy, zdjęcia i muzykę", color = Palette.Ink.copy(alpha = 0.6f), fontSize = 12.sp)
+                            Text(tr("Nowy projekt", "New project"), color = Palette.Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            Text(tr("Wybierz filmy, zdjęcia i muzykę", "Pick videos, photos and music"), color = Palette.Ink.copy(alpha = 0.6f), fontSize = 12.sp)
                         }
                     }
                     Row(horizontalArrangement = RowGap) {
-                        HomeAction(Icons.Rounded.Movie, "Pusty 16:9", Modifier.weight(1f)) { vm.newProject(AspectRatio.WIDE) }
-                        HomeAction(Icons.Rounded.Smartphone, "Pionowy 9:16", Modifier.weight(1f)) { vm.newProject(AspectRatio.PORTRAIT) }
-                        HomeAction(Icons.Rounded.PhotoLibrary, "Inny format", Modifier.weight(1f)) { newDialog = true }
-                        HomeAction(Icons.Rounded.FileOpen, "Otwórz plik", Modifier.weight(1f)) { platform.openProjectFile() }
+                        HomeAction(Icons.Rounded.Movie, tr("Pusty 16:9", "Blank 16:9"), Modifier.weight(1f)) { vm.newProject(AspectRatio.WIDE) }
+                        HomeAction(Icons.Rounded.Smartphone, tr("Pionowy 9:16", "Vertical 9:16"), Modifier.weight(1f)) { vm.newProject(AspectRatio.PORTRAIT) }
+                        HomeAction(Icons.Rounded.PhotoLibrary, tr("Inny format", "Other format"), Modifier.weight(1f)) { newDialog = true }
+                        HomeAction(Icons.Rounded.FileOpen, tr("Otwórz plik", "Open file"), Modifier.weight(1f)) { platform.openProjectFile() }
                     }
                 }
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Text(
-                    if (vm.projects.isEmpty()) "Twoje projekty pojawią się tutaj. Zapisują się automatycznie." else "PROJEKTY",
+                    if (vm.projects.isEmpty()) tr("Twoje projekty pojawią się tutaj. Zapisują się automatycznie.", "Your projects will appear here. They are saved automatically.") else tr("PROJEKTY", "PROJECTS"),
                     color = if (vm.projects.isEmpty()) Palette.TextDim else Palette.Amber,
                     fontSize = if (vm.projects.isEmpty()) 13.sp else 11.sp,
                     fontWeight = FontWeight.Bold,
@@ -147,32 +148,32 @@ fun HomeScreen(vm: EditorViewModel, platform: PlatformActions) {
         vm.newProject(aspect, name.ifBlank { null })
     }
     menuFor?.let { p ->
-        DarkDialog(p.name, onDismiss = { menuFor = null }, buttons = { PillButton("Zamknij", primary = false) { menuFor = null } }) {
-            ActionRow(Icons.Rounded.DriveFileRenameOutline, "Zmień nazwę") { renameFor = p; menuFor = null }
-            ActionRow(Icons.Rounded.ContentCopy, "Duplikuj", "Kopia z tą samą osią czasu") { vm.duplicateProject(p.id); menuFor = null }
-            ActionRow(Icons.Rounded.Delete, "Usuń projekt", "Pliki filmów zostają na urządzeniu", danger = true) { deleteFor = p; menuFor = null }
+        DarkDialog(p.name, onDismiss = { menuFor = null }, buttons = { PillButton(tr("Zamknij", "Close"), primary = false) { menuFor = null } }) {
+            ActionRow(Icons.Rounded.DriveFileRenameOutline, tr("Zmień nazwę", "Rename")) { renameFor = p; menuFor = null }
+            ActionRow(Icons.Rounded.ContentCopy, tr("Duplikuj", "Duplicate"), tr("Kopia z tą samą osią czasu", "A copy with the same timeline")) { vm.duplicateProject(p.id); menuFor = null }
+            ActionRow(Icons.Rounded.Delete, tr("Usuń projekt", "Delete project"), tr("Pliki filmów zostają na urządzeniu", "Your video files stay on the device"), danger = true) { deleteFor = p; menuFor = null }
         }
     }
     renameFor?.let { p ->
         var name by remember(p.id) { mutableStateOf(p.name) }
         DarkDialog(
-            "Zmień nazwę",
+            tr("Zmień nazwę", "Rename"),
             onDismiss = { renameFor = null },
             buttons = {
-                PillButton("Anuluj", primary = false) { renameFor = null }
-                PillButton("Zapisz", enabled = name.isNotBlank()) { vm.renameProject(p.id, name); renameFor = null }
+                PillButton(tr("Anuluj", "Cancel"), primary = false) { renameFor = null }
+                PillButton(tr("Zapisz", "Save"), enabled = name.isNotBlank()) { vm.renameProject(p.id, name); renameFor = null }
             },
-        ) { DarkField(name, { name = it }, "Nazwa projektu") }
+        ) { DarkField(name, { name = it }, tr("Nazwa projektu", "Project name")) }
     }
     deleteFor?.let { p ->
         DarkDialog(
-            "Usunąć „${p.name}”?",
+            tr("Usunąć „${p.name}”?", "Delete “${p.name}”?"),
             onDismiss = { deleteFor = null },
             buttons = {
-                PillButton("Anuluj", primary = false) { deleteFor = null }
-                PillButton("Usuń", danger = true) { vm.deleteProject(p.id); deleteFor = null }
+                PillButton(tr("Anuluj", "Cancel"), primary = false) { deleteFor = null }
+                PillButton(tr("Usuń", "Delete"), danger = true) { vm.deleteProject(p.id); deleteFor = null }
             },
-        ) { Text("Projekt zniknie z aplikacji. Filmy, zdjęcia i wyeksportowane pliki pozostaną w galerii.", color = Palette.TextDim, fontSize = 13.sp) }
+        ) { Text(tr("Projekt zniknie z aplikacji. Filmy, zdjęcia i wyeksportowane pliki pozostaną w galerii.", "The project will be removed from the app. Videos, photos and exported files stay in your gallery."), color = Palette.TextDim, fontSize = 13.sp) }
     }
 }
 
@@ -219,7 +220,7 @@ private fun ProjectCard(vm: EditorViewModel, p: ProjectSummary, onOpen: () -> Un
         }
         Text(p.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp))
         Text(
-            DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(p.updatedAt)) + " · " + "${p.clipCount} el.",
+            DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(p.updatedAt)) + " · " + tr("${p.clipCount} el.", "${p.clipCount} items"),
             color = Palette.TextDim,
             fontSize = 11.sp,
             modifier = Modifier.padding(start = 2.dp),
@@ -232,14 +233,14 @@ private fun NewProjectDialog(onDismiss: () -> Unit, onCreate: (AspectRatio, Stri
     var aspect by remember { mutableStateOf(AspectRatio.WIDE) }
     var name by remember { mutableStateOf("") }
     DarkDialog(
-        "Nowy projekt",
+        tr("Nowy projekt", "New project"),
         onDismiss = onDismiss,
         buttons = {
-            PillButton("Anuluj", primary = false, onClick = onDismiss)
-            PillButton("Utwórz") { onCreate(aspect, name) }
+            PillButton(tr("Anuluj", "Cancel"), primary = false, onClick = onDismiss)
+            PillButton(tr("Utwórz", "Create")) { onCreate(aspect, name) }
         },
     ) {
-        DarkField(name, { name = it }, "Nazwa (opcjonalnie)")
+        DarkField(name, { name = it }, tr("Nazwa (opcjonalnie)", "Name (optional)"))
         AspectPicker(aspect) { aspect = it }
     }
 }

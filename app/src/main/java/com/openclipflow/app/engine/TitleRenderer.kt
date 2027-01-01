@@ -66,7 +66,7 @@ object TitleRenderer {
             t.italic -> Typeface.ITALIC
             else -> Typeface.NORMAL
         }
-        val face = Typeface.create(Typeface.SANS_SERIF, style)
+        val face = Typeface.create(Library.typeface(t.font) ?: Typeface.SANS_SERIF, style)
         fill.textSize = ts
         fill.typeface = face
         fill.color = t.color

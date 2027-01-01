@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+: nagrania głosu i kadry z filmów nie trafiają do chmury; przy przenoszeniu na nowy telefon – tak. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="voice/" />
+        <exclude domain="file" path="frames/" />
+        <exclude domain="file" path="media/" />
+        <exclude domain="file" path="feedback-pending-crash.json" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="feedback-pending-crash.json" />
+    </device-transfer>
+</data-extraction-rules>

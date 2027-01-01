@@ -1,5 +1,6 @@
 package com.openclipflow.app.ui
 
+import com.openclipflow.app.tr
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -120,10 +121,10 @@ fun UpdateBanner(vm: EditorViewModel, modifier: Modifier = Modifier) {
     val u = vm.update
     AnimatedVisibility(visible = vm.updatePending && !vm.updateBannerHidden, modifier = modifier) {
         val (title, action) = when (u) {
-            is UpdateState.Available -> "Nowa wersja ${u.info.version}" to "Aktualizuj"
-            is UpdateState.Downloading -> "Pobieranie ${u.info.version} · ${(u.progress * 100).roundToInt()}%" to null
-            is UpdateState.Ready -> "Wersja ${u.info.version} pobrana" to "Zainstaluj"
-            is UpdateState.Installing -> "Instalowanie ${u.info.version}…" to null
+            is UpdateState.Available -> tr("Nowa wersja ${u.info.version}", "New version ${u.info.version}") to tr("Aktualizuj", "Update")
+            is UpdateState.Downloading -> tr("Pobieranie ${u.info.version} · ${(u.progress * 100).roundToInt()}%", "Downloading ${u.info.version} · ${(u.progress * 100).roundToInt()}%") to null
+            is UpdateState.Ready -> tr("Wersja ${u.info.version} pobrana", "Version ${u.info.version} downloaded") to tr("Zainstaluj", "Install")
+            is UpdateState.Installing -> tr("Instalowanie ${u.info.version}…", "Installing ${u.info.version}…") to null
             else -> "" to null
         }
         Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(20.dp), GlassLevel.Thin).padding(14.dp)) {
@@ -133,7 +134,7 @@ fun UpdateBanner(vm: EditorViewModel, modifier: Modifier = Modifier) {
                 Column(Modifier.weight(1f)) {
                     Text(title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        if (u is UpdateState.Available) "Pobierze się i zainstaluje automatycznie" else "Nie zamykaj aplikacji",
+                        if (u is UpdateState.Available) tr("Pobierze się i zainstaluje automatycznie", "Downloads and installs automatically") else tr("Nie zamykaj aplikacji", "Don't close the app"),
                         color = Palette.TextDim,
                         fontSize = 11.sp,
                     )
@@ -150,7 +151,7 @@ fun UpdateBanner(vm: EditorViewModel, modifier: Modifier = Modifier) {
                 if (u is UpdateState.Available) {
                     Icon(
                         Icons.Rounded.Close,
-                        "Później",
+                        tr("Później", "Later"),
                         tint = Palette.TextDim,
                         modifier = Modifier.padding(start = 6.dp).size(32.dp).clip(RoundedCornerShape(50)).clickable { vm.updateBannerHidden = true }.padding(6.dp),
                     )

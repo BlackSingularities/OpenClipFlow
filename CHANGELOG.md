@@ -1,3 +1,28 @@
+## 1.4.0
+
+Nowości:
+
+- Eksport działa w tle: postęp i „Przerwij” są w powiadomieniu, można przejść do innej aplikacji.
+- Klatki kluczowe: skala, położenie, obrót i krycie zmieniają się płynnie w czasie.
+- Zielone tło, pliki LUT (.cube), własne czcionki (.ttf, .otf) i naklejki.
+- Odtwarzanie ujęcia wstecz i płynna zmiana tempa.
+- Przyciszanie muzyki pod głosem i redukcja szumu.
+- Wczytywanie i zapis napisów SRT.
+- Projekt z plikami w jednej paczce .ocfz oraz ponowne łączenie brakujących plików.
+- Kopiowanie i wklejanie klipów, wybór traktowania nagrań HDR.
+- Angielski interfejs (gdy telefon nie jest ustawiony na polski).
+
+Poprawki:
+
+- Aplikacja nie zamyka się już po zakończeniu eksportu.
+- Dotknięcie klipu na osi czasu go zaznacza.
+- Eksport kilku ścieżek nie kończy się losowo błędem na samym początku.
+- Zablokowanej ścieżki nie zmienia żadne narzędzie.
+- Pliki z „Udostępnij” są kopiowane do projektu, więc nie znikają po ponownym uruchomieniu.
+- Przed eksportem sprawdzane jest wolne miejsce; gdy zapis w galerii się nie uda, aplikacja o tym mówi.
+- Mikrofon wyłącza się po wyjściu z aplikacji, a nagrania lektora znikają razem z projektem.
+- Bezpieczniejsze otwieranie obcych projektów, pobieranie aktualizacji i raporty o błędach.
+
 ## 1.3.2
 
 - Obok „Postaw kawę” jest teraz także link PayPal do wsparcia rozwoju.

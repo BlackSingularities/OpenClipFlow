@@ -1,5 +1,6 @@
 package com.openclipflow.app.ui
 
+import com.openclipflow.app.tr
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.foundation.Canvas
@@ -189,7 +190,11 @@ fun Timeline(vm: EditorViewModel, platform: com.openclipflow.app.PlatformActions
                                     while (true) {
                                         val ev = awaitPointerEvent(PointerEventPass.Main)
                                         val pressed = ev.changes.filter { it.pressed }
-                                        if (pressed.isEmpty()) break
+                                        if (pressed.isEmpty()) {
+                                            // Puszczenie palca obsłużył już klip, napis albo przycisk – nie odznaczaj.
+                                            consumedByChild = ev.changes.any { it.isConsumed }
+                                            break
+                                        }
                                         if (pressed.size >= 2) {
                                             val d = (pressed[0].position - pressed[1].position).getDistance()
                                             if (!zooming) {
@@ -289,7 +294,7 @@ fun Timeline(vm: EditorViewModel, platform: com.openclipflow.app.PlatformActions
                                     ) {
                                         Icon(
                                             Icons.Rounded.Gradient,
-                                            if (join != null) "Przenikanie ${TimeFormat.duration(join.total)}" else "Dodaj przejście",
+                                            if (join != null) tr("Przenikanie ${TimeFormat.duration(join.total)}", "Dissolve ${TimeFormat.duration(join.total)}") else tr("Dodaj przejście", "Add transition"),
                                             tint = if (join != null) Palette.Ink else Color.White,
                                             modifier = Modifier.size(14.dp),
                                         )
@@ -309,7 +314,7 @@ fun Timeline(vm: EditorViewModel, platform: com.openclipflow.app.PlatformActions
                                         .background(Color.White)
                                         .clickable { platform.pickMedia(ImportTarget.TIMELINE) },
                                     contentAlignment = Alignment.Center,
-                                ) { Icon(Icons.Rounded.Add, "Dodaj multimedia", tint = Palette.Ink) }
+                                ) { Icon(Icons.Rounded.Add, tr("Dodaj multimedia", "Add media"), tint = Palette.Ink) }
                             }
                         }
                         // Znaczniki.
@@ -417,7 +422,7 @@ private fun TrackHeaders(vm: EditorViewModel, lanes: List<Lane>, modifier: Modif
                     t.id == vm.project.mainTrack.id -> Icons.Rounded.Movie
                     else -> Icons.Rounded.PictureInPicture
                 }
-                Icon(icon, t?.name ?: "Napisy", tint = Color.White, modifier = Modifier.size(16.dp))
+                Icon(icon, t?.name ?: tr("Napisy", "Titles"), tint = Color.White, modifier = Modifier.size(16.dp))
                 val code = when {
                     t == null -> "T"
                     t.kind == TrackKind.VIDEO -> "V" + (vm.project.videoTracks.indexOf(t) + 1)
@@ -426,9 +431,9 @@ private fun TrackHeaders(vm: EditorViewModel, lanes: List<Lane>, modifier: Modif
                 Text(code, color = Palette.TextDim, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 if (t != null && lane.height > with(density) { 36.dp.toPx() }) {
                     Row {
-                        if (t.muted) Icon(Icons.Rounded.VolumeOff, "Wyciszona", tint = Palette.Record, modifier = Modifier.size(11.dp))
-                        if (t.hidden) Icon(Icons.Rounded.VisibilityOff, "Ukryta", tint = Palette.Record, modifier = Modifier.size(11.dp))
-                        if (t.locked) Icon(Icons.Rounded.Lock, "Zablokowana", tint = Palette.Marker, modifier = Modifier.size(11.dp))
+                        if (t.muted) Icon(Icons.Rounded.VolumeOff, tr("Wyciszona", "Muted"), tint = Palette.Record, modifier = Modifier.size(11.dp))
+                        if (t.hidden) Icon(Icons.Rounded.VisibilityOff, tr("Ukryta", "Hidden"), tint = Palette.Record, modifier = Modifier.size(11.dp))
+                        if (t.locked) Icon(Icons.Rounded.Lock, tr("Zablokowana", "Locked"), tint = Palette.Marker, modifier = Modifier.size(11.dp))
                     }
                 }
             }
@@ -515,7 +520,7 @@ private fun ClipBlock(
                         val ev = if (!longPressed) withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { awaitPointerEvent() } else awaitPointerEvent()
                         if (ev == null) {
                             if (track.locked) {
-                                vm.toast("Ścieżka jest zablokowana")
+                                vm.toast(tr("Ścieżka jest zablokowana", "The track is locked"))
                                 cancelled = true
                                 break
                             }
@@ -580,7 +585,7 @@ private fun ClipBlock(
             if (c.muted || track.muted) Icon(Icons.Rounded.VolumeOff, null, tint = Palette.Record, modifier = Modifier.size(10.dp))
             if (c.filter != FilterPreset.NONE || !c.color.isIdentity) Icon(Icons.Rounded.AutoAwesome, null, tint = Color.White, modifier = Modifier.size(10.dp))
             Text(
-                (if (v.leftEdge) asset?.name ?: "Brak pliku" else "") + "  " + TimeFormat.short(c.durationMs),
+                (if (v.leftEdge) asset?.name ?: tr("Brak pliku", "Missing file") else "") + "  " + TimeFormat.short(c.durationMs),
                 color = Color.White,
                 fontSize = 9.sp,
                 maxLines = 1,

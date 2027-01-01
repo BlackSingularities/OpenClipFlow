@@ -30,6 +30,13 @@ class UpdatesTest {
         assertEquals(123L, r.sizeBytes)
     }
 
+    @Test fun rejectsUnsafeRelease() {
+        fun release(tag: String, url: String) = """{"tag_name":"$tag","assets":[{"name":"a.apk","browser_download_url":"$url","size":1}]}"""
+        assertTrue(runCatching { Updates.parseRelease(release("v1.2.3", "http://dl/apk")) }.isFailure)
+        assertTrue(runCatching { Updates.parseRelease(release("v1.2/../../x", "https://dl/apk")) }.isFailure)
+        assertEquals("1.0.0.57", Updates.parseRelease(release("v1.0.0.57", "https://dl/apk")).version)
+    }
+
     @Test fun filterMatricesKeepAlphaAndIdentity() {
         assertNull(VideoEffects.filterMatrix(FilterPreset.NONE, 1f))
         assertNull(VideoEffects.filterMatrix(FilterPreset.SEPIA, 0f))

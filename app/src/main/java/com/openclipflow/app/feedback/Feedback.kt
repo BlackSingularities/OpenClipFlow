@@ -59,6 +59,14 @@ object Feedback {
         }
     }
 
+    private val ADDRESS = Regex("\\b(content|file|https?)://[^\\s\"'<>]+")
+    private val PATH = Regex("/(storage|sdcard|data|mnt)/[^\\n\\r\"':()]*")
+    private val MEDIA_NAME = Regex("[^\\s/\"':()]+\\.(mp4|mov|mkv|webm|3gp|avi|jpe?g|png|heic|webp|gif|mp3|m4a|wav|aac|flac|ogg|opus)\\b", RegexOption.IGNORE_CASE)
+
+    /** Usuwa z opisu awarii adresy, ścieżki i nazwy plików użytkownika – w raporcie ma być tylko błąd. */
+    fun withoutPersonalPaths(stack: String): String =
+        stack.replace(ADDRESS, "<adres>").replace(PATH, "<ścieżka>").replace(MEDIA_NAME, "<plik>")
+
     private fun crashFile(context: Context) = File(context.filesDir, CRASH_FILE)
 
     private fun savePendingCrash(context: Context, thread: Thread, error: Throwable) {
@@ -77,7 +85,7 @@ object Feedback {
         if (!file.exists()) return null
         val json = JSONObject(file.readText())
         PendingCrash(
-            stack = json.optString("stack"),
+            stack = withoutPersonalPaths(json.optString("stack")),
             at = json.optLong("at"),
             thread = json.optString("thread"),
             appVersion = json.optString("appVersion"),
@@ -93,7 +101,7 @@ object Feedback {
         val body = baseJson(context)
             .put("kind", "crash")
             .put("appVersion", crash.appVersion.ifBlank { appVersion(context) })
-            .put("stack", crash.stack)
+            .put("stack", withoutPersonalPaths(crash.stack))
             .put("message", comment.trim())
             .put("email", email.trim())
             .put("extra", diagnostics(context).put("thread", crash.thread).put("crashedAt", crash.at))

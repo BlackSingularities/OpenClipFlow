@@ -44,6 +44,33 @@ class ProjectJsonTest {
         assertTrue(ProjectJson.decode(ProjectJson.encode(p)).clips.isEmpty())
     }
 
+    @Test fun foreignProjectValuesAreClamped() {
+        val json = """{"id":"x","settings":{"shortSide":2000000000,"fps":0},
+            "assets":[{"id":"a","uri":"content://a","name":"a","kind":"VIDEO","durationMs":-5,"width":-1},{"id":"a","uri":"content://b","name":"b","kind":"VIDEO","durationMs":1}],
+            "clips":[{"id":"c","assetId":"a","trackId":"v1","startMs":-9,"durationMs":9000000000000000000,"speed":0,"transform":{"region":{"w":0,"h":0}}}],
+            "titles":[{"text":"t","startMs":0,"durationMs":0,"size":1e9}]}"""
+        val p = ProjectJson.decode(json)
+        assertEquals(2160, p.settings.shortSide)
+        assertEquals(10, p.settings.fps)
+        assertEquals(1, p.assets.size)
+        assertEquals(1L, p.assets[0].durationMs)
+        val c = p.clips.single()
+        assertEquals(0L, c.startMs)
+        assertEquals(86_400_000L, c.durationMs)
+        assertEquals(TimelineOps.MIN_SPEED, c.speed, 0f)
+        assertTrue(c.transform.region.w > 0f)
+        assertEquals(0.5f, p.titles.single().size, 0f)
+    }
+
+    @Test fun disallowedSourcesAreClearedButClipsStay() {
+        val a = MediaAsset(id = "a", uri = "https://example.test/x.mp4", name = "x", kind = MediaKind.VIDEO, durationMs = 1_000)
+        val b = a.copy(id = "b", uri = "content://media/1")
+        val clips = listOf("a", "b").mapIndexed { i, id -> Clip(assetId = id, trackId = "v1", startMs = i * 1_000L, durationMs = 1_000) }
+        val p = ProjectJson.decode(ProjectJson.encode(Project(assets = listOf(a, b), clips = clips))) { it.startsWith("content://") }
+        assertEquals(listOf("", "content://media/1"), p.assets.map { it.uri })
+        assertEquals(2, p.clips.size)
+    }
+
     @Test fun historyUndoRedo() {
         val h = History()
         val a = Project(name = "a")

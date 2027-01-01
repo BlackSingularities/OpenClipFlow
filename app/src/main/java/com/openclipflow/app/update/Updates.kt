@@ -1,5 +1,6 @@
 package com.openclipflow.app.update
 
+import com.openclipflow.app.tr
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -28,6 +29,8 @@ sealed interface UpdateState {
 }
 
 object Updates {
+    private val VERSION = Regex("\\d{1,6}(\\.\\d{1,6}){1,3}(-[A-Za-z0-9.]{1,20})?")
+
     /** Najnowsze wydanie z odpowiedzi GitHub API (plik .apk z wydania). */
     fun parseRelease(json: String, assetSuffix: String = ".apk"): ReleaseInfo {
         val o = Json.parseToJsonElement(json).jsonObject
@@ -42,9 +45,13 @@ object Updates {
                 break
             }
         }
-        if (url.isEmpty()) error("Wydanie nie zawiera pliku APK")
+        if (url.isEmpty()) error(tr("Wydanie nie zawiera pliku APK", "The release contains no APK file"))
+        if (!url.startsWith("https://")) error(tr("Nieprawidłowy adres aktualizacji", "Invalid update address"))
+        // Numer trafia do nazwy pliku, więc nie może zawierać niczego poza wersją.
+        val version = o.str("tag_name").removePrefix("v")
+        if (!VERSION.matches(version)) error(tr("Nieprawidłowy numer wersji", "Invalid version number"))
         return ReleaseInfo(
-            version = o.str("tag_name").removePrefix("v"),
+            version = version,
             notes = "",
             assetUrl = url,
             sizeBytes = size,

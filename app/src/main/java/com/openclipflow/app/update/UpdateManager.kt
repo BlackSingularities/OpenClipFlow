@@ -1,5 +1,6 @@
 package com.openclipflow.app.update
 
+import com.openclipflow.app.tr
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -15,6 +16,7 @@ import android.provider.Settings
 import android.widget.Toast
 import com.openclipflow.app.BuildConfig
 import com.openclipflow.app.R
+import com.openclipflow.app.data.readLimited
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -35,6 +37,9 @@ object UpdateManager {
     private const val NOTIFICATION_ID = 4712
     private const val API = "https://redzikowski.com/api/releases/repos/" + BuildConfig.UPDATE_REPO + "/releases/latest"
 
+    private const val MAX_INFO_BYTES = 1024 * 1024
+    private const val MAX_APK_BYTES = 200L * 1024 * 1024
+
     val currentVersion: String get() = BuildConfig.VERSION_NAME
 
     suspend fun latest(): ReleaseInfo = withContext(Dispatchers.IO) { Updates.parseRelease(httpGet(API)) }
@@ -47,8 +52,8 @@ object UpdateManager {
             setRequestProperty("User-Agent", "OpenClipFlow/" + BuildConfig.VERSION_NAME)
         }
         try {
-            if (conn.responseCode != 200) error("Serwer odpowiedział kodem ${conn.responseCode}")
-            return conn.inputStream.bufferedReader().use { it.readText() }
+            if (conn.responseCode != 200) error(tr("Serwer odpowiedział kodem ${conn.responseCode}", "The server responded with code ${conn.responseCode}"))
+            return conn.inputStream.use { it.readLimited(MAX_INFO_BYTES).decodeToString() }
         } finally {
             conn.disconnect()
         }
@@ -66,7 +71,8 @@ object UpdateManager {
             setRequestProperty("User-Agent", "OpenClipFlow/" + BuildConfig.VERSION_NAME)
         }
         try {
-            if (conn.responseCode !in 200..299) error("Pobieranie nie powiodło się (${conn.responseCode})")
+            if (conn.responseCode !in 200..299) error(tr("Pobieranie nie powiodło się (${conn.responseCode})", "Download failed (${conn.responseCode})"))
+            if (conn.url.protocol != "https") error(tr("Pobieranie nie jest szyfrowane", "The download is not encrypted"))
             val total = conn.contentLengthLong.takeIf { it > 0 } ?: info.sizeBytes
             conn.inputStream.use { input ->
                 part.outputStream().use { out ->
@@ -77,8 +83,9 @@ object UpdateManager {
                         ensureActive()
                         val n = input.read(buf)
                         if (n < 0) break
-                        out.write(buf, 0, n)
                         read += n
+                        if (read > MAX_APK_BYTES) error(tr("Plik aktualizacji jest za duży", "The update file is too large"))
+                        out.write(buf, 0, n)
                         if (total > 0 && read - lastReport > 128 * 1024) {
                             lastReport = read
                             onProgress((read.toFloat() / total).coerceIn(0f, 1f))
@@ -86,8 +93,8 @@ object UpdateManager {
                     }
                 }
             }
-            if (!part.renameTo(target)) error("Nie można zapisać pliku aktualizacji")
-            verifySignature(context, target)
+            if (!part.renameTo(target)) error(tr("Nie można zapisać pliku aktualizacji", "Can't save the update file"))
+            runCatching { verifySignature(context, target) }.onFailure { target.delete() }.getOrThrow()
             onProgress(1f)
             target
         } finally {
@@ -102,13 +109,14 @@ object UpdateManager {
     private fun verifySignature(context: Context, apk: File) {
         val pm = context.packageManager
         val flags = PackageManager.GET_SIGNING_CERTIFICATES
-        val downloaded = pm.getPackageArchiveInfo(apk.path, flags)?.signingInfo ?: error("Pobrany plik nie jest poprawnym APK")
-        val installed = pm.getPackageInfo(context.packageName, flags).signingInfo ?: return
+        val info = pm.getPackageArchiveInfo(apk.path, flags) ?: error(tr("Pobrany plik nie jest poprawnym APK", "The downloaded file is not a valid APK"))
+        if (info.packageName != context.packageName) error(tr("Pobrany plik to inna aplikacja", "The downloaded file is a different app"))
+        val downloaded = info.signingInfo ?: error(tr("Pobrany plik nie jest podpisany", "The downloaded file is not signed"))
+        val installed = pm.getPackageInfo(context.packageName, flags).signingInfo ?: error(tr("Nie można sprawdzić podpisu aplikacji", "Can't verify the app's signature"))
         val a = downloaded.apkContentsSigners.map { it.toCharsString() }.toSet()
         val b = (if (installed.hasMultipleSigners()) installed.apkContentsSigners else installed.signingCertificateHistory).map { it.toCharsString() }.toSet()
         if (a.intersect(b).isEmpty()) {
-            apk.delete()
-            error("Podpis nowej wersji różni się od zainstalowanej – odinstaluj aplikację i zainstaluj nową wersję ręcznie")
+            error(tr("Podpis nowej wersji różni się od zainstalowanej – odinstaluj aplikację i zainstaluj nową wersję ręcznie", "The new version's signature differs from the installed one – uninstall the app and install the new version manually"))
         }
     }
 
@@ -156,12 +164,12 @@ object UpdateManager {
             return
         }
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Aktualizacje", NotificationManager.IMPORTANCE_HIGH))
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, tr("Aktualizacje", "Updates"), NotificationManager.IMPORTANCE_HIGH))
         val pending = PendingIntent.getActivity(context, 0, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
-            .setContentTitle("OpenClipFlow zaktualizowany do ${BuildConfig.VERSION_NAME}")
-            .setContentText("Dotknij, aby otworzyć aplikację")
+            .setContentTitle(tr("OpenClipFlow zaktualizowany do ${BuildConfig.VERSION_NAME}", "OpenClipFlow updated to ${BuildConfig.VERSION_NAME}"))
+            .setContentText(tr("Dotknij, aby otworzyć aplikację", "Tap to open the app"))
             .setContentIntent(pending)
             .setAutoCancel(true)
             .build()
@@ -188,9 +196,9 @@ class UpdateReceiver : BroadcastReceiver() {
             }
             PackageInstaller.STATUS_SUCCESS -> UpdateManager.relaunchAfterUpdate(context)
             else -> {
-                val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "kod $status"
+                val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: tr("kod $status", "code $status")
                 if (status != PackageInstaller.STATUS_FAILURE_ABORTED) {
-                    Toast.makeText(context, "Aktualizacja nieudana: $msg", Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, tr("Aktualizacja nieudana: $msg", "Update failed: $msg"), Toast.LENGTH_LONG).show()
                 }
             }
         }

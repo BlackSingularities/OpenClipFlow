@@ -1,5 +1,6 @@
 package com.openclipflow.app.ui
 
+import com.openclipflow.app.tr
 import android.app.Application
 import android.content.Intent
 import android.graphics.Bitmap
@@ -16,9 +17,14 @@ import androidx.lifecycle.viewModelScope
 import com.openclipflow.app.data.AppSettings
 import com.openclipflow.app.data.ProjectStore
 import com.openclipflow.app.data.ProjectSummary
-import com.openclipflow.app.engine.ExportOutput
+import com.openclipflow.app.data.readLimited
+import com.openclipflow.app.data.ProjectPackage
 import com.openclipflow.app.engine.Exporter
+import com.openclipflow.app.engine.Library
 import com.openclipflow.app.engine.PreviewEngine
+import com.openclipflow.app.engine.Reverser
+import com.openclipflow.app.export.ExportCenter
+import com.openclipflow.app.export.ExportState
 import com.openclipflow.app.media.Frames
 import com.openclipflow.app.media.MediaProbe
 import com.openclipflow.app.model.AspectRatio
@@ -30,6 +36,7 @@ import com.openclipflow.app.model.MediaKind
 import com.openclipflow.app.model.Project
 import com.openclipflow.app.model.ProjectJson
 import com.openclipflow.app.model.SequenceSettings
+import com.openclipflow.app.model.Srt
 import com.openclipflow.app.model.TimeFormat
 import com.openclipflow.app.model.TimelineOps
 import com.openclipflow.app.model.TitleClip
@@ -60,25 +67,24 @@ const val TITLES_LANE = "titles"
 enum class PanelKind { NONE, MEDIA, CLIP, TITLE, PROJECT, EXPORT, SETTINGS, TRACKS }
 
 /** Zakładki inspektora klipu. */
-enum class ClipTab(val label: String) { SPEED("Prędkość"), AUDIO("Dźwięk"), FILTER("Filtry"), ADJUST("Korekcja"), TRANSFORM("Kadr"), TRANSITION("Przejścia") }
-
-sealed interface ExportState {
-    data object Idle : ExportState
-    data class Running(val progress: Float) : ExportState
-    data class Done(val output: ExportOutput) : ExportState
-    data class Failed(val message: String) : ExportState
-}
+enum class ClipTab(val label: String) { SPEED(tr("Prędkość", "Speed")), AUDIO(tr("Dźwięk", "Audio")), FILTER(tr("Filtry", "Filters")), ADJUST(tr("Korekcja", "Adjust")), TRANSFORM(tr("Kadr", "Framing")), TRANSITION(tr("Przejścia", "Transitions")) }
 
 sealed interface UiEvent {
     data class Share(val file: File, val mime: String) : UiEvent
     data class OpenUrl(val url: String) : UiEvent
     data class SaveAs(val name: String, val mime: String) : UiEvent
     data class ExportProjectFile(val name: String) : UiEvent
+    data class PickDocument(val target: DocTarget) : UiEvent
+    data class SaveDocument(val target: DocTarget, val name: String) : UiEvent
+    data object AskNotifications : UiEvent
 }
+
+/** Pojedynczy plik wybierany albo zapisywany przez okno systemowe. */
+enum class DocTarget { SUBTITLES, FONT, LUT, PACKAGE }
 
 /** Do czego wybierane są pliki w systemowym oknie wyboru. */
 /** [TRACK] – na wskazaną ścieżkę ([EditorViewModel.importTrackId]). */
-enum class ImportTarget { LIBRARY, TIMELINE, OVERLAY, TRACK, NEW_PROJECT, REPLACE }
+enum class ImportTarget { LIBRARY, TIMELINE, OVERLAY, TRACK, NEW_PROJECT, REPLACE, RELINK }
 
 class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private val context get() = getApplication<Application>()
@@ -119,9 +125,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     var showWaveforms by mutableStateOf(settings.showWaveforms)
     var rippleDelete by mutableStateOf(settings.rippleDelete)
     var exportSettings by mutableStateOf(settings.export)
-    var exportState by mutableStateOf<ExportState>(ExportState.Idle)
-        private set
-    private var exportJob: Job? = null
+    val exportState: ExportState get() = ExportCenter.state
 
     var update by mutableStateOf<UpdateState>(UpdateState.Idle)
         private set
@@ -139,7 +143,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private var playbackJob: Job? = null
 
     init {
+        Library.init(app)
         refreshProjects()
+        viewModelScope.launch(Dispatchers.IO) { if (exportState is ExportState.Idle) Exporter.cleanOld(app) }
         preview.onEnded = { playheadMs = project.durationMs }
         observeProject()
         if (settings.autoUpdateCheck && System.currentTimeMillis() - settings.lastUpdateCheck > 6 * 3600_000L) checkUpdates(silent = true)
@@ -165,6 +171,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Zapis od razu, bez czekania na autozapis (aplikacja schodzi z ekranu i może zostać zamknięta). */
+    fun saveNow() {
+        if (screen != Screen.EDITOR) return
+        commitLive()
+        val p = project
+        viewModelScope.launch(Dispatchers.IO) { store.save(p) }
+    }
+
     fun toast(text: String) {
         message = text
         messageToken++
@@ -180,7 +194,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun newProject(aspect: AspectRatio = AspectRatio.WIDE, name: String? = null) {
-        val n = name ?: "Projekt ${projects.size + 1}"
+        val n = name ?: tr("Projekt ${projects.size + 1}", "Project ${projects.size + 1}")
         openProject(Project(name = n, settings = SequenceSettings(aspect = aspect)))
         viewModelScope.launch(Dispatchers.IO) { store.save(project) }
     }
@@ -188,11 +202,16 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun openProject(id: String) {
         viewModelScope.launch {
             val p = withContext(Dispatchers.IO) { store.load(id) }
-            if (p == null) toast("Nie można otworzyć projektu") else openProject(p)
+            if (p == null) toast(tr("Nie można otworzyć projektu", "Can't open the project")) else openProject(p)
         }
     }
 
+    /** Pliki projektu, których nie da się otworzyć. */
+    var missingCount by mutableIntStateOf(0)
+        private set
+
     private fun openProject(p: Project) {
+        missingCount = 0
         history.clear()
         liveBase = null
         project = p
@@ -203,11 +222,25 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         screen = Screen.EDITOR
         viewModelScope.launch {
             val missing = withContext(Dispatchers.IO) { p.assets.count { !MediaProbe.isAvailable(context, it.uri) } }
-            if (missing > 0) toast("Brak dostępu do $missing plików – zaimportuj je ponownie")
+            missingCount = missing
+            if (missing > 0) toast(tr("Brak dostępu do $missing plików – połącz je ponownie w panelu Format", "Files not accessible: $missing – reconnect them in the Format panel"))
         }
     }
 
     fun closeEditor() {
+        // Mikrofon nie może działać poza edytorem; nagranie najpierw trafia do projektu, potem zapis.
+        stopRecording()
+        recordSaveJob?.takeIf { it.isActive }?.let { saving ->
+            if (!closingAfterRecording) {
+                closingAfterRecording = true
+                viewModelScope.launch {
+                    saving.join()
+                    closingAfterRecording = false
+                    closeEditor()
+                }
+            }
+            return
+        }
         pause()
         val p = project
         viewModelScope.launch {
@@ -231,7 +264,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteProject(id: String) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { store.delete(id) }
+            // Pliki otwartego projektu mogą nie być jeszcze zapisane na dysku, a eksport może z nich czytać.
+            val inUse = if (project.id == id) emptyList() else project.assets.map { it.uri }
+            val exporting = exportState is ExportState.Running
+            withContext(Dispatchers.IO) {
+                store.delete(id)
+                if (!exporting) store.deleteUnusedRecordings(inUse)
+            }
             refreshProjects()
         }
     }
@@ -240,7 +279,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { store.duplicate(id) }
             refreshProjects()
-            toast("Utworzono kopię projektu")
+            toast(tr("Utworzono kopię projektu", "Project duplicated"))
         }
     }
 
@@ -267,21 +306,29 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 withContext(Dispatchers.IO) {
                     context.contentResolver.openOutputStream(target, "w")?.use { it.write(ProjectJson.encode(project).toByteArray()) }
                 }
-            }.onSuccess { toast("Zapisano plik projektu") }.onFailure { toast("Nie można zapisać: ${it.message}") }
+            }.onSuccess { toast(tr("Zapisano plik projektu", "Project file saved")) }.onFailure { toast(tr("Nie można zapisać: ${it.message}", "Can't save: ${it.message}")) }
         }
     }
 
     fun importProjectFile(uri: Uri) {
+        busy = tr("Otwieranie projektu…", "Opening project…")
         viewModelScope.launch {
             val p = runCatching {
                 withContext(Dispatchers.IO) {
-                    val text = context.contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() } ?: error("Pusty plik")
-                    ProjectJson.decode(text).copy(id = com.openclipflow.app.model.newId(), updatedAt = System.currentTimeMillis()).also { store.save(it) }
+                    val p = context.contentResolver.openInputStream(uri)?.buffered()?.use { input ->
+                        input.mark(4)
+                        val zip = input.read() == 'P'.code && input.read() == 'K'.code
+                        input.reset()
+                        if (zip) ProjectPackage.read(store, input) else ProjectJson.decode(input.readLimited(ProjectJson.MAX_FILE_BYTES).decodeToString(), store::isAllowedSource)
+                    } ?: error(tr("Pusty plik", "Empty file"))
+                    p.copy(id = com.openclipflow.app.model.newId(), updatedAt = System.currentTimeMillis()).also { store.save(it) }
                 }
             }.getOrElse {
-                toast("To nie jest plik projektu OpenClipFlow")
+                busy = null
+                toast(if (it is IllegalStateException && it !is kotlinx.coroutines.CancellationException) it.message ?: "" else tr("To nie jest plik projektu OpenClipFlow", "This is not an OpenClipFlow project file"))
                 return@launch
             }
+            busy = null
             refreshProjects()
             openProject(p)
         }
@@ -326,7 +373,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun undo() {
         commitLive()
-        val prev = history.undo(project) ?: return toast("Nie ma czego cofnąć")
+        val prev = history.undo(project) ?: return toast(tr("Nie ma czego cofnąć", "Nothing to undo"))
         project = prev
         updateHistoryFlags()
         pruneSelection()
@@ -334,7 +381,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun redo() {
         commitLive()
-        val next = history.redo(project) ?: return toast("Nie ma czego ponowić")
+        val next = history.redo(project) ?: return toast(tr("Nie ma czego ponowić", "Nothing to redo"))
         project = next
         updateHistoryFlags()
         pruneSelection()
@@ -367,7 +414,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openClipPanel(tab: ClipTab) {
-        if (selectedClip == null) return toast("Zaznacz klip na osi czasu")
+        if (selectedClip == null) return toast(tr("Zaznacz klip na osi czasu", "Select a clip on the timeline"))
         clipTab = tab
         panel = PanelKind.CLIP
     }
@@ -383,7 +430,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun togglePlay() = if (preview.isPlaying) pause() else play()
 
     fun play() {
-        if (project.durationMs <= 0) return toast("Dodaj klipy na oś czasu")
+        if (project.durationMs <= 0) return toast(tr("Dodaj klipy na oś czasu", "Add clips to the timeline"))
         if (playheadMs >= project.durationMs - 40) seek(0)
         preview.play()
         playbackJob?.cancel()
@@ -423,17 +470,22 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun onPicked(uris: List<Uri>) {
         if (uris.isEmpty()) return
         val target = importTarget
-        busy = "Importowanie ${uris.size} plików…"
+        busy = tr("Importowanie ${uris.size} plików…", "Importing files: ${uris.size}…")
         viewModelScope.launch {
+            var copyError: String? = null
             val assets = withContext(Dispatchers.IO) {
                 uris.mapNotNull { uri ->
-                    runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-                    MediaProbe.probe(context, uri)
+                    val lasting = runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }.isSuccess
+                    val asset = MediaProbe.probe(context, uri)
+                    // „Udostępnij” daje dostęp tylko na chwilę – bez kopii projekt straciłby plik po restarcie.
+                    if (asset == null || lasting) asset
+                    else runCatching { asset.copy(uri = store.copyMedia(uri, asset.name).toString()) }.onFailure { copyError = it.message }.getOrNull()
                 }
             }
             busy = null
             val skipped = uris.size - assets.size
-            if (assets.isEmpty()) return@launch toast("Nie rozpoznano żadnego pliku multimedialnego")
+            if (assets.isEmpty()) return@launch toast(copyError ?: tr("Nie rozpoznano żadnego pliku multimedialnego", "No media files recognized"))
+            if (target == ImportTarget.RELINK) return@launch relink(assets)
             if (target == ImportTarget.NEW_PROJECT) {
                 val first = assets.first()
                 val aspect = if (first.displayHeight > first.displayWidth) AspectRatio.PORTRAIT else AspectRatio.WIDE
@@ -476,8 +528,25 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 out
             }
             if (target != ImportTarget.LIBRARY && assets.isNotEmpty()) seek(playheadMs)
-            toast(if (skipped > 0) "Zaimportowano ${assets.size}, pominięto $skipped" else "Zaimportowano ${assets.size}")
+            toast(if (skipped > 0) tr("Zaimportowano ${assets.size}, pominięto $skipped", "Imported ${assets.size}, skipped $skipped") else tr("Zaimportowano ${assets.size}", "Imported ${assets.size}"))
         }
+    }
+
+    /** Podłącza brakujące pliki projektu: po nazwie, a gdy się zmieniła – po rodzaju i długości albo wymiarach. */
+    private suspend fun relink(found: List<MediaAsset>) {
+        val missing = withContext(Dispatchers.IO) { project.assets.filter { !MediaProbe.isAvailable(context, it.uri) } }
+        val left = found.toMutableList()
+        val matched = mutableMapOf<String, MediaAsset>()
+        fun match(test: (MediaAsset, MediaAsset) -> Boolean) = missing.filter { it.id !in matched }.forEach { m ->
+            left.firstOrNull { it.kind == m.kind && test(m, it) }?.let { matched[m.id] = it; left -= it }
+        }
+        match { m, f -> f.name == m.name && f.durationMs >= m.durationMs - 100 }
+        match { m, f -> if (m.isStill) f.width == m.width && f.height == m.height && m.width > 0 else kotlin.math.abs(f.durationMs - m.durationMs) < 50 && f.width == m.width }
+        if (matched.isNotEmpty()) {
+            edit { p -> p.copy(assets = p.assets.map { a -> matched[a.id]?.copy(id = a.id, addedAt = a.addedAt) ?: a }) }
+        }
+        missingCount = missing.size - matched.size
+        toast(if (matched.isEmpty()) tr("Żaden plik nie pasuje do brakujących", "None of the files match the missing ones") else tr("Połączono ${matched.size} z ${missing.size} plików", "Reconnected ${matched.size} of ${missing.size} files"))
     }
 
     fun addAssetToTimeline(asset: MediaAsset, trackId: String? = null) {
@@ -485,14 +554,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val ok = edit { p ->
             TimelineOps.insertAsset(p, asset, playheadMs, trackId)?.let { (np, c) -> created = c; np }
         }
-        if (!ok) return toast("Nie można dodać – ścieżka zablokowana")
+        if (!ok) return toast(tr("Nie można dodać – ścieżka zablokowana", "Can't add – the track is locked"))
         created?.let { selection = setOf(it.id) }
     }
 
     fun removeAsset(asset: MediaAsset) {
         val used = project.clips.count { it.assetId == asset.id }
         edit { p -> p.copy(assets = p.assets - asset, clips = p.clips.filter { it.assetId != asset.id }) }
-        toast(if (used > 0) "Usunięto plik i $used klipów" else "Usunięto z biblioteki")
+        toast(if (used > 0) tr("Usunięto plik i $used klipów", "File removed, clips deleted: $used") else tr("Usunięto z biblioteki", "Removed from the library"))
     }
 
     private fun replaceMedia(clipId: String, asset: MediaAsset) {
@@ -504,7 +573,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             if (!TimelineOps.accepts(track, a, c)) return@edit null
             val maxDur = if (a.isStill) c.durationMs else minOf(c.durationMs, (a.durationMs / c.speed).toLong())
             TimelineOps.replace(p.copy(assets = assets), c.copy(assetId = a.id, sourceInMs = 0, durationMs = maxDur))
-        }.let { ok -> toast(if (ok) "Podmieniono materiał" else "Ten plik nie pasuje do ścieżki") }
+        }.let { ok -> toast(if (ok) tr("Podmieniono materiał", "Media replaced") else tr("Ten plik nie pasuje do ścieżki", "This file doesn't fit the track")) }
     }
 
     // ------------------------------------------------------------------ operacje montażowe
@@ -540,12 +609,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         val name = if (trackId == TITLES_LANE) "napisy" else project.track(trackId)?.name ?: ""
-        toast(if (ok) "Rozcięto ścieżkę „$name” w ${TimeFormat.short(t)}" else "Głowica nie przecina klipu na tej ścieżce")
+        toast(if (ok) tr("Rozcięto ścieżkę „$name” w ${TimeFormat.short(t)}", "Track “$name” split at ${TimeFormat.short(t)}") else tr("Głowica nie przecina klipu na tej ścieżce", "The playhead isn't over a clip on this track"))
     }
 
     fun selectTrackClips(trackId: String) {
         selection = if (trackId == TITLES_LANE) project.titles.map { it.id }.toSet() else project.clips.filter { it.trackId == trackId }.map { it.id }.toSet()
-        if (selection.isEmpty()) toast("Ścieżka jest pusta")
+        if (selection.isEmpty()) toast(tr("Ścieżka jest pusta", "The track is empty"))
     }
 
     // ------------------------------------------------------------------ przenikania
@@ -557,14 +626,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (!live && ms > 0) {
             val c = project.clip(clipId) ?: return
             val possible = com.openclipflow.app.model.Dissolves.maxPossible(project, c)
-            if (possible < com.openclipflow.app.model.Dissolves.MIN_MS) toast("Brak zapasu materiału – skróć któryś klip, żeby przenikanie miało z czego powstać")
-            else if (possible < ms) toast("Przenikanie skrócone do ${TimeFormat.duration(possible)} (zapas materiału)")
+            if (possible < com.openclipflow.app.model.Dissolves.MIN_MS) toast(tr("Brak zapasu materiału – skróć któryś klip, żeby przenikanie miało z czego powstać", "No spare footage – trim one of the clips to make room for a dissolve"))
+            else if (possible < ms) toast(tr("Przenikanie skrócone do ${TimeFormat.duration(possible)} (zapas materiału)", "Dissolve shortened to ${TimeFormat.duration(possible)} (available footage)"))
         }
     }
 
     fun setDissolveAll(ms: Long) {
         val ok = edit { p -> com.openclipflow.app.model.Dissolves.applyToAll(p, ms) }
-        toast(if (!ok) "Brak stykających się klipów na głównej ścieżce" else if (ms > 0) "Przenikanie na wszystkich cięciach" else "Usunięto przenikania")
+        toast(if (!ok) tr("Brak stykających się klipów na głównej ścieżce", "No adjacent clips on the main track") else if (ms > 0) tr("Przenikanie na wszystkich cięciach", "Dissolve on every cut") else tr("Usunięto przenikania", "Dissolves removed"))
     }
 
     /** Otwiera ustawienia przejścia dla cięcia przed klipem [nextClipId]. */
@@ -587,34 +656,57 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             titleIds.forEach { id -> TimelineOps.splitTitle(out, id, t)?.let { out = it } }
             out.takeIf { it != p }
         }
-        toast(if (ok) "Rozcięto w ${TimeFormat.short(playheadMs)}" else "Głowica nie przecina zaznaczonego klipu")
+        toast(if (ok) tr("Rozcięto w ${TimeFormat.short(playheadMs)}", "Split at ${TimeFormat.short(playheadMs)}") else tr("Głowica nie przecina zaznaczonego klipu", "The playhead isn't over the selected clip"))
     }
 
     fun deleteSelection(ripple: Boolean = rippleDelete) {
-        if (selection.isEmpty()) return toast("Nic nie zaznaczono")
-        val n = selection.size
-        edit { p -> TimelineOps.delete(p, selection, ripple) }
+        if (selection.isEmpty()) return toast(tr("Nic nie zaznaczono", "Nothing selected"))
+        val n = selection.count { id -> project.clip(id)?.let { !TimelineOps.isLocked(project, it) } ?: true }
+        if (!edit { p -> TimelineOps.delete(p, selection, ripple) }) return toast(LOCKED)
         selection = emptySet()
         panel = PanelKind.NONE
-        toast(if (n == 1) "Usunięto" else "Usunięto $n elementów")
+        toast(if (n == 1) tr("Usunięto", "Deleted") else tr("Usunięto $n elementów", "Deleted $n items"))
     }
 
     fun duplicateSelection() {
-        if (selection.isEmpty()) return toast("Nic nie zaznaczono")
+        if (selection.isEmpty()) return toast(tr("Nic nie zaznaczono", "Nothing selected"))
         var created = emptySet<String>()
         edit { p -> TimelineOps.duplicate(p, selection)?.let { (np, ids) -> created = ids; np } }
-        if (created.isNotEmpty()) selection = created
+        if (created.isNotEmpty()) selection = created else toast(LOCKED)
+    }
+
+    // ------------------------------------------------------------------ schowek
+
+    private var copiedClips = emptyList<Clip>()
+    private var copiedTitles = emptyList<TitleClip>()
+    private var copiedAssets = emptyList<MediaAsset>()
+    var canPaste by mutableStateOf(false)
+        private set
+
+    fun copySelection() {
+        copiedClips = project.clips.filter { it.id in selection }
+        copiedTitles = project.titles.filter { it.id in selection }
+        copiedAssets = copiedClips.mapNotNull { project.asset(it.assetId) }.distinct()
+        canPaste = copiedClips.isNotEmpty() || copiedTitles.isNotEmpty()
+        toast(if (canPaste) tr("Skopiowano – wklej w miejscu głowicy", "Copied – paste at the playhead") else tr("Nic nie zaznaczono", "Nothing selected"))
+    }
+
+    /** Wkleja w miejscu głowicy; działa też w innym projekcie. */
+    fun paste() {
+        var created = emptySet<String>()
+        edit { p -> TimelineOps.paste(p, copiedClips, copiedTitles, copiedAssets, playheadMs)?.let { (np, ids) -> created = ids; np } }
+        if (created.isEmpty()) toast(tr("Nie ma gdzie wkleić – ścieżki są zablokowane", "Nowhere to paste – the tracks are locked")) else selection = created
     }
 
     fun detachAudio() {
-        val c = selectedClip ?: return toast("Zaznacz klip wideo")
+        val c = selectedClip ?: return toast(tr("Zaznacz klip wideo", "Select a video clip"))
         val ok = edit { p -> TimelineOps.detachAudio(p, c.id)?.first }
-        toast(if (ok) "Dźwięk przeniesiony na ścieżkę audio" else "Klip nie ma dźwięku do odłączenia")
+        toast(if (ok) tr("Dźwięk przeniesiony na ścieżkę audio", "Audio moved to an audio track") else tr("Klip nie ma dźwięku do odłączenia", "The clip has no audio to detach"))
     }
 
     fun closeGaps(trackId: String = project.mainTrack.id) {
         val ok = edit { p -> TimelineOps.closeGaps(p, trackId) }
-        toast(if (ok) "Usunięto przerwy" else "Brak przerw na ścieżce")
+        toast(if (ok) tr("Usunięto przerwy", "Gaps closed") else tr("Brak przerw na ścieżce", "No gaps on the track"))
     }
 
     fun toggleMarker() {
@@ -622,8 +714,143 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun updateClip(c: Clip, live: Boolean = false) {
+        if (TimelineOps.isLocked(project, c)) return toast(LOCKED)
         if (live) editLive { p -> TimelineOps.replace(p, c) } else edit { p -> TimelineOps.replace(p, c) }
     }
+
+    private val LOCKED = tr("Ścieżka jest zablokowana", "The track is locked")
+
+    // ------------------------------------------------------------------ klatki kluczowe
+
+    /** Chwila głowicy liczona od początku klipu. */
+    fun localMs(c: Clip): Long = (playheadMs - c.startMs).coerceIn(0, c.durationMs)
+
+    fun toggleKeyframe(c: Clip) {
+        val t = localMs(c)
+        val k = c.keyframeNear(t)
+        updateClip(if (k != null) c.withoutKeyframe(k) else c.withKeyframe(t))
+    }
+
+    fun jumpToKeyframe(c: Clip, next: Boolean) {
+        val t = localMs(c)
+        val times = c.keyframes.map { it.atMs }.filter { it in 0..c.durationMs }
+        (if (next) times.firstOrNull { it > t + 5 } else times.lastOrNull { it < t - 5 })?.let { pause(); seek(c.startMs + it) }
+    }
+
+    // ------------------------------------------------------------------ tempo i odwracanie
+
+    fun speedRamp(c: Clip, points: List<Float>) {
+        var created = emptySet<String>()
+        val ok = edit { p -> TimelineOps.speedRamp(p, c.id, points)?.let { (np, ids) -> created = ids; np } }
+        if (ok) selection = created
+        toast(if (ok) tr("Tempo zmienia się płynnie – klip podzielono na ${created.size} części", "Speed now changes smoothly – the clip was split into ${created.size} parts") else tr("Klip jest za krótki, zablokowany albo nie mieści się przed następnym", "The clip is too short, locked, or won't fit before the next one"))
+    }
+
+    private var reverseJob: Job? = null
+
+    fun reverse(c: Clip) {
+        val asset = project.asset(c.assetId)?.takeIf { it.kind == MediaKind.VIDEO } ?: return
+        if (TimelineOps.isLocked(project, c)) return toast(LOCKED)
+        if (reverseJob?.isActive == true) return
+        pause()
+        val projectId = project.id
+        busy = tr("Odwracanie ujęcia…", "Reversing the clip…")
+        reverseJob = viewModelScope.launch {
+            val file = File(store.mediaDir, com.openclipflow.app.model.newId() + ".mp4")
+            val result = runCatching {
+                Reverser.reverse(context, asset, c.sourceInMs, c.sourceOutMs, file)
+                withContext(Dispatchers.IO) { MediaProbe.probe(context, Uri.fromFile(file)) } ?: error(tr("Nie można odczytać wyniku", "Can't read the result"))
+            }
+            busy = null
+            val made = result.getOrElse { return@launch toast(tr("Nie można odwrócić: ${it.message}", "Can't reverse: ${it.message}")) }
+            if (project.id != projectId || screen != Screen.EDITOR) {
+                file.delete()
+                return@launch
+            }
+            val reversed = made.copy(name = asset.name + tr(" (wstecz)", " (reversed)"), hasAudio = false)
+            val ok = edit { p ->
+                val cur = p.clip(c.id) ?: return@edit null
+                val swapped = TimelineOps.replace(p.copy(assets = p.assets + reversed), cur.copy(assetId = reversed.id, sourceInMs = 0, dissolveInMs = 0))
+                TimelineOps.setDuration(swapped, cur.id, cur.durationMs)
+            }
+            if (!ok) file.delete()
+            toast(if (ok) tr("Ujęcie gra wstecz (bez dźwięku)", "The clip now plays in reverse (no sound)") else tr("Klip już nie istnieje", "The clip no longer exists"))
+        }
+    }
+
+    // ------------------------------------------------------------------ czcionki, LUT, napisy i paczki
+
+    fun pickDocument(target: DocTarget) {
+        events.tryEmit(UiEvent.PickDocument(target))
+    }
+
+    fun onDocumentPicked(target: DocTarget, uri: Uri) {
+        viewModelScope.launch {
+            runCatching {
+                when (target) {
+                    DocTarget.FONT -> {
+                        val name = withContext(Dispatchers.IO) { Library.addFont(context, uri) }
+                        fontsVersion++
+                        selectedTitle?.let { updateTitle(it.copy(font = name)) }
+                    }
+                    DocTarget.LUT -> {
+                        val name = withContext(Dispatchers.IO) { Library.addLut(context, uri) }
+                        selectedClip?.let { updateClip(it.copy(lut = name, lutStrength = 1f)) }
+                    }
+                    DocTarget.SUBTITLES -> importSubtitles(uri)
+                    DocTarget.PACKAGE -> importProjectFile(uri)
+                }
+            }.onFailure { toast(it.message ?: tr("Nie można odczytać pliku", "Can't read the file")) }
+        }
+    }
+
+    /** Odświeża listę czcionek w panelu napisu. */
+    var fontsVersion by mutableIntStateOf(0)
+        private set
+
+    private suspend fun importSubtitles(uri: Uri) {
+        val cues = withContext(Dispatchers.IO) {
+            context.contentResolver.openInputStream(uri)?.use { Srt.parse(Srt.decodeText(it.readLimited(Srt.MAX_FILE_BYTES))) }.orEmpty()
+        }
+        if (cues.isEmpty()) return toast(tr("W tym pliku nie ma napisów SRT", "This file contains no SRT subtitles"))
+        edit { p ->
+            p.copy(titles = p.titles + cues.map {
+                TitleClip(text = it.text, startMs = it.startMs, durationMs = it.endMs - it.startMs, y = 0.86f, size = 0.05f, style = com.openclipflow.app.model.TitleStyle.SUBTITLE, bold = false, animation = com.openclipflow.app.model.TitleAnimation.NONE)
+            })
+        }
+        toast(tr("Dodano napisy: ${cues.size}", "Subtitles added: ${cues.size}"))
+    }
+
+    fun saveSubtitles() {
+        if (project.titles.isEmpty()) return toast(tr("Projekt nie ma napisów", "The project has no titles"))
+        events.tryEmit(UiEvent.SaveDocument(DocTarget.SUBTITLES, project.name + ".srt"))
+    }
+
+    fun savePackage() {
+        events.tryEmit(UiEvent.SaveDocument(DocTarget.PACKAGE, project.name + ".ocfz"))
+    }
+
+    fun onDocumentCreated(target: DocTarget, uri: Uri) {
+        val p = project
+        if (target == DocTarget.PACKAGE) busy = tr("Zapisywanie projektu z plikami…", "Saving project with media…")
+        viewModelScope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    val out = context.contentResolver.openOutputStream(uri, "wt") ?: error(tr("Nie można zapisać pliku", "Can't save the file"))
+                    if (target == DocTarget.PACKAGE) ProjectPackage.write(context, store, p, out) else out.use { it.write(Srt.encode(p.titles).toByteArray()); 0 }
+                }
+            }
+            if (target == DocTarget.PACKAGE) busy = null
+            result.onSuccess { toast(if (it > 0) tr("Zapisano bez $it niedostępnych plików", "Saved without inaccessible files: $it") else tr("Zapisano", "Saved")) }.onFailure { toast(tr("Nie można zapisać: ${it.message}", "Can't save: ${it.message}")) }
+        }
+    }
+
+    /** Naklejka: emoji jako duży napis bez tła, z tą samą edycją co tekst. */
+    fun addSticker(emoji: String) {
+        addTitle(TitleClip(text = emoji, startMs = 0, size = 0.2f, style = com.openclipflow.app.model.TitleStyle.PLAIN, animation = com.openclipflow.app.model.TitleAnimation.POP))
+    }
+
+    var stickerChooser by mutableStateOf(false)
 
     fun setSpeed(clipId: String, speed: Float, live: Boolean) {
         if (live) editLive { p -> TimelineOps.setSpeed(p, clipId, speed) } else edit { p -> TimelineOps.setSpeed(p, clipId, speed) }
@@ -636,10 +863,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun applyToAll(c: Clip) {
         edit { p ->
             p.copy(clips = p.clips.map {
-                if (it.id != c.id && p.track(it.trackId)?.kind == TrackKind.VIDEO) it.copy(filter = c.filter, filterStrength = c.filterStrength, color = c.color) else it
+                if (it.id != c.id && p.track(it.trackId)?.kind == TrackKind.VIDEO && !TimelineOps.isLocked(p, it)) it.copy(filter = c.filter, filterStrength = c.filterStrength, color = c.color, lut = c.lut, lutStrength = c.lutStrength) else it
             })
         }
-        toast("Wygląd zastosowany do wszystkich klipów")
+        toast(tr("Wygląd zastosowany do wszystkich klipów", "Look applied to all clips"))
     }
 
     // ------------------------------------------------------------------ ścieżki
@@ -654,14 +881,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun removeTrack(id: String) {
         val ok = edit { p -> TimelineOps.removeTrack(p, id) }
-        if (!ok) toast("Tej ścieżki nie można usunąć")
+        if (!ok) toast(tr("Tej ścieżki nie można usunąć", "This track can't be deleted"))
     }
 
     // ------------------------------------------------------------------ napisy
 
     fun addTitle(template: TitleClip? = null) {
         var created: TitleClip? = null
-        edit { p -> TimelineOps.addTitle(p, template?.text ?: "Twój tekst", playheadMs, template).let { (np, t) -> created = t; np } }
+        edit { p -> TimelineOps.addTitle(p, template?.text ?: tr("Twój tekst", "Your text"), playheadMs, template).let { (np, t) -> created = t; np } }
         created?.let {
             selection = setOf(it.id)
             panel = PanelKind.TITLE
@@ -691,33 +918,20 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun startExport() {
-        if (project.durationMs <= 0) return toast("Oś czasu jest pusta")
+        if (project.durationMs <= 0) return toast(tr("Oś czasu jest pusta", "The timeline is empty"))
         if (exportState is ExportState.Running) return
         pause()
-        val p = project
-        val s = exportSettings
-        exportState = ExportState.Running(0f)
-        exportJob = viewModelScope.launch {
-            exportState = try {
-                ExportState.Done(Exporter.export(context, p, s) { exportState = ExportState.Running(it) })
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                ExportState.Idle
-            } catch (e: Exception) {
-                ExportState.Failed(e.message ?: "Nieznany błąd")
-            }
-        }
+        commitLive()
+        events.tryEmit(UiEvent.AskNotifications)
+        ExportCenter.start(context, project, exportSettings)
     }
 
     fun cancelExport() {
-        exportJob?.cancel()
-        exportJob = null
-        exportState = ExportState.Idle
-        toast("Eksport przerwany")
+        ExportCenter.cancel()
+        toast(tr("Eksport przerwany", "Export cancelled"))
     }
 
-    fun resetExport() {
-        if (exportState !is ExportState.Running) exportState = ExportState.Idle
-    }
+    fun resetExport() = ExportCenter.reset()
 
     fun shareExport() {
         val out = (exportState as? ExportState.Done)?.output ?: return
@@ -733,14 +947,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val out = (exportState as? ExportState.Done)?.output ?: return
         viewModelScope.launch {
             runCatching { Exporter.copyTo(context, out.file, target) }
-                .onSuccess { toast("Zapisano") }
-                .onFailure { toast("Nie można zapisać: ${it.message}") }
+                .onSuccess { toast(tr("Zapisano", "Saved")) }
+                .onFailure { toast(tr("Nie można zapisać: ${it.message}", "Can't save: ${it.message}")) }
         }
     }
 
     /** Zapisuje bieżącą klatkę źródła spod głowicy (główna ścieżka) jako zdjęcie w galerii. */
     fun saveFrame() {
-        val c = TimelineOps.clipAt(project, project.mainTrack.id, playheadMs) ?: return toast("Pod głowicą nie ma obrazu")
+        val c = TimelineOps.clipAt(project, project.mainTrack.id, playheadMs) ?: return toast(tr("Pod głowicą nie ma obrazu", "There's no picture under the playhead"))
         val asset = project.asset(c.assetId) ?: return
         viewModelScope.launch {
             val ok = withContext(Dispatchers.IO) {
@@ -754,7 +968,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 val uri = context.contentResolver.insert(android.provider.MediaStore.Images.Media.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY), values) ?: return@withContext false
                 context.contentResolver.openOutputStream(uri)?.use { bmp.compress(Bitmap.CompressFormat.JPEG, 95, it) } != null
             }
-            toast(if (ok) "Klatka zapisana w Obrazy/OpenClipFlow" else "Nie można zapisać klatki")
+            toast(if (ok) tr("Klatka zapisana w Obrazy/OpenClipFlow", "Frame saved to Pictures/OpenClipFlow") else tr("Nie można zapisać klatki", "Can't save the frame"))
         }
     }
 
@@ -772,9 +986,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 settings.lastUpdateCheck = System.currentTimeMillis()
                 if (Updates.isNewer(info.version, UpdateManager.currentVersion)) UpdateState.Available(info) else UpdateState.UpToDate
             } catch (e: Exception) {
-                if (silent) UpdateState.Idle else UpdateState.Failed(e.message ?: "Brak połączenia")
+                if (silent) UpdateState.Idle else UpdateState.Failed(e.message ?: tr("Brak połączenia", "No connection"))
             }
-            if (!silent && update is UpdateState.UpToDate) toast("Masz najnowszą wersję")
+            if (!silent && update is UpdateState.UpToDate) toast(tr("Masz najnowszą wersję", "You have the latest version"))
         }
     }
 
@@ -793,7 +1007,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 val f = UpdateManager.download(context, info) { update = UpdateState.Downloading(info, it) }
                 UpdateState.Ready(info, f)
             } catch (e: Exception) {
-                UpdateState.Failed(e.message ?: "Pobieranie nieudane")
+                UpdateState.Failed(e.message ?: tr("Pobieranie nieudane", "Download failed"))
             }
             (update as? UpdateState.Ready)?.let { install(it.info, it.file) }
         }
@@ -801,14 +1015,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun install(info: ReleaseInfo, file: File) {
         if (!UpdateManager.canInstall(context)) {
-            toast("Zezwól na instalowanie aplikacji z OpenClipFlow i dotknij ponownie")
+            toast(tr("Zezwól na instalowanie aplikacji z OpenClipFlow i dotknij ponownie", "Allow OpenClipFlow to install apps, then tap again"))
             UpdateManager.openInstallPermissionSettings(context)
             return
         }
         update = UpdateState.Installing(info)
         viewModelScope.launch {
             runCatching { UpdateManager.install(context, file) }.onFailure {
-                update = UpdateState.Failed(it.message ?: "Instalacja nieudana")
+                update = UpdateState.Failed(it.message ?: tr("Instalacja nieudana", "Installation failed"))
             }
             delay(8000)
             if (update is UpdateState.Installing) update = UpdateState.Ready(info, file)
@@ -824,11 +1038,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun applySplitLayout(layout: com.openclipflow.app.model.SplitLayout) {
         val ok = edit { p -> TimelineOps.applySplitLayout(p, playheadMs, layout) }
-        toast(if (ok) "Układ: ${layout.label}" else "Pod głowicą potrzebne są dwa ujęcia – na ścieżce Wideo 1 i na ścieżce nad nią")
+        toast(if (ok) tr("Układ: ${layout.label}", "Layout: ${layout.label}") else tr("Pod głowicą potrzebne są dwa ujęcia – na ścieżce Wideo 1 i na ścieżce nad nią", "Two clips are needed under the playhead – on Video 1 and on a track above it"))
     }
 
     fun setClipLayout(clipId: String, preset: com.openclipflow.app.model.LayoutPreset) {
-        edit { p -> TimelineOps.setRegion(p, clipId, preset) }
+        edit { p -> p.clip(clipId)?.takeIf { !TimelineOps.isLocked(p, it) }?.let { TimelineOps.setRegion(p, clipId, preset) } }
     }
 
     fun setBackground(mode: com.openclipflow.app.model.BackgroundMode, color: Int = project.settings.background) {
@@ -845,9 +1059,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val t = playheadMs
         val c = selectedClip?.takeIf { it.startMs <= t && t < it.endMs && project.track(it.trackId)?.kind == TrackKind.VIDEO }
             ?: TimelineOps.clipAt(project, project.mainTrack.id, t)
-            ?: return toast("Pod głowicą nie ma obrazu")
+            ?: return toast(tr("Pod głowicą nie ma obrazu", "There's no picture under the playhead"))
         val asset = project.asset(c.assetId) ?: return
-        busy = "Tworzenie stop-klatki…"
+        busy = tr("Tworzenie stop-klatki…", "Creating freeze frame…")
         viewModelScope.launch {
             val file = withContext(Dispatchers.IO) {
                 val src = if (asset.isStill) 0L else c.sourceInMs + ((t - c.startMs) * c.speed).toLong()
@@ -856,10 +1070,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 File(dir, "freeze-${System.currentTimeMillis()}.jpg").also { f -> f.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 95, it) } }
             }
             busy = null
-            if (file == null) return@launch toast("Nie można odczytać klatki")
+            if (file == null) return@launch toast(tr("Nie można odczytać klatki", "Can't read the frame"))
             val still = MediaAsset(
                 uri = Uri.fromFile(file).toString(),
-                name = "Stop-klatka ${TimeFormat.short(t)}",
+                name = tr("Stop-klatka ${TimeFormat.short(t)}", "Freeze frame ${TimeFormat.short(t)}"),
                 kind = MediaKind.IMAGE,
                 durationMs = 0,
                 width = asset.displayWidth,
@@ -878,7 +1092,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             created?.let { selection = setOf(it.id) }
-            toast("Wstawiono stop-klatkę (${TimeFormat.duration(durationMs)})")
+            toast(tr("Wstawiono stop-klatkę (${TimeFormat.duration(durationMs)})", "Freeze frame inserted (${TimeFormat.duration(durationMs)})"))
         }
     }
 
@@ -900,13 +1114,17 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private var recorder: android.media.MediaRecorder? = null
     private var recordFile: File? = null
     private var recordJob: Job? = null
+    /** Wstawianie zakończonego nagrania do projektu (zamknięcie edytora na nie czeka). */
+    private var recordSaveJob: Job? = null
+    private var closingAfterRecording = false
 
     /** Nagrywanie głosu od miejsca głowicy; film odtwarza się w tym czasie bez dźwięku. */
     fun startRecording() {
-        if (recording) return
+        if (recording || screen != Screen.EDITOR) return
         val dir = File(context.filesDir, "voice").apply { mkdirs() }
         val f = File(dir, "lektor-${System.currentTimeMillis()}.m4a")
-        val r = android.media.MediaRecorder(context)
+        // Konstruktor z kontekstem istnieje dopiero od Androida 12.
+        val r = if (android.os.Build.VERSION.SDK_INT >= 31) android.media.MediaRecorder(context) else @Suppress("DEPRECATION") android.media.MediaRecorder()
         try {
             r.setAudioSource(android.media.MediaRecorder.AudioSource.MIC)
             r.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4)
@@ -919,7 +1137,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             r.start()
         } catch (e: Exception) {
             runCatching { r.release() }
-            return toast("Nie można uruchomić mikrofonu: ${e.message}")
+            return toast(tr("Nie można uruchomić mikrofonu: ${e.message}", "Can't start the microphone: ${e.message}"))
         }
         recorder = r
         recordFile = f
@@ -950,12 +1168,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val f = recordFile ?: return
         if (!ok || f.length() < 1000) {
             f.delete()
-            return toast("Nagranie za krótkie")
+            return toast(tr("Nagranie za krótkie", "The recording is too short"))
         }
         val start = recordStartMs
-        viewModelScope.launch {
-            val asset = withContext(Dispatchers.IO) { MediaProbe.probe(context, Uri.fromFile(f)) }?.copy(name = "Lektor ${TimeFormat.short(start)}", kind = MediaKind.AUDIO)
-                ?: return@launch toast("Nie można odczytać nagrania")
+        recordSaveJob = viewModelScope.launch {
+            val asset = withContext(Dispatchers.IO) { MediaProbe.probe(context, Uri.fromFile(f)) }?.copy(name = tr("Lektor ${TimeFormat.short(start)}", "Voice-over ${TimeFormat.short(start)}"), kind = MediaKind.AUDIO)
+                ?: return@launch toast(tr("Nie można odczytać nagrania", "Can't read the recording"))
             var created: Clip? = null
             edit { p ->
                 val withAsset = p.copy(assets = p.assets + asset)
@@ -966,7 +1184,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 selection = setOf(it.id)
                 seek(it.startMs)
             }
-            toast("Nagrano lektora: ${TimeFormat.duration(asset.durationMs)}")
+            toast(tr("Nagrano lektora: ${TimeFormat.duration(asset.durationMs)}", "Voice-over recorded: ${TimeFormat.duration(asset.durationMs)}"))
         }
     }
 

@@ -1,5 +1,6 @@
 package com.openclipflow.app.model
 
+import com.openclipflow.app.tr
 import kotlinx.serialization.Serializable
 import java.util.UUID
 import kotlin.math.roundToLong
@@ -44,20 +45,22 @@ data class Track(
     val muted: Boolean = false,
     val locked: Boolean = false,
     val hidden: Boolean = false,
+    /** Ścieżka audio przycisza się, gdy gra inna ścieżka audio (muzyka pod lektorem). */
+    val duck: Boolean = false,
 )
 
 /** Gotowe filtry kolorystyczne (macierze RGB + nasycenie). */
 @Serializable
 enum class FilterPreset(val label: String) {
-    NONE("Brak"),
-    VIVID("Żywy"),
-    WARM("Ciepły"),
-    COOL("Chłodny"),
-    TEAL_ORANGE("Kino"),
+    NONE(tr("Brak", "None")),
+    VIVID(tr("Żywy", "Vivid")),
+    WARM(tr("Ciepły", "Warm")),
+    COOL(tr("Chłodny", "Cool")),
+    TEAL_ORANGE(tr("Kino", "Cinema")),
     VINTAGE("Retro"),
     SEPIA("Sepia"),
-    FADE("Wyblakły"),
-    MONO("Cz-b"),
+    FADE(tr("Wyblakły", "Faded")),
+    MONO(tr("Cz-b", "B&W")),
     NOIR("Noir"),
 }
 
@@ -80,7 +83,7 @@ data class ColorAdjust(
 }
 
 @Serializable
-enum class KenBurns(val label: String) { NONE("Brak"), ZOOM_IN("Przybliżenie"), ZOOM_OUT("Oddalenie"), PAN_LEFT("Panorama ←"), PAN_RIGHT("Panorama →") }
+enum class KenBurns(val label: String) { NONE(tr("Brak", "None")), ZOOM_IN(tr("Przybliżenie", "Zoom in")), ZOOM_OUT(tr("Oddalenie", "Zoom out")), PAN_LEFT(tr("Panorama ←", "Pan ←")), PAN_RIGHT(tr("Panorama →", "Pan →")) }
 
 /** Prostokąt w kadrze sekwencji (ułamki 0..1 od lewego górnego rogu). */
 @Serializable
@@ -94,19 +97,19 @@ data class Frame(val x: Float = 0f, val y: Float = 0f, val w: Float = 1f, val h:
 
 /** Gotowe układy ekranu dla kilku ścieżek wideo naraz. */
 enum class LayoutPreset(val label: String, val frame: Frame) {
-    FULL("Pełny kadr", Frame.FULL),
-    LEFT("Lewa połowa", Frame(0f, 0f, 0.5f, 1f)),
-    RIGHT("Prawa połowa", Frame(0.5f, 0f, 0.5f, 1f)),
-    TOP("Górna połowa", Frame(0f, 0f, 1f, 0.5f)),
-    BOTTOM("Dolna połowa", Frame(0f, 0.5f, 1f, 0.5f)),
-    Q_TL("Ćwiartka ↖", Frame(0f, 0f, 0.5f, 0.5f)),
-    Q_TR("Ćwiartka ↗", Frame(0.5f, 0f, 0.5f, 0.5f)),
-    Q_BL("Ćwiartka ↙", Frame(0f, 0.5f, 0.5f, 0.5f)),
-    Q_BR("Ćwiartka ↘", Frame(0.5f, 0.5f, 0.5f, 0.5f)),
-    PIP_TL("Okienko ↖", Frame(0.04f, 0.05f, 0.34f, 0.34f)),
-    PIP_TR("Okienko ↗", Frame(0.62f, 0.05f, 0.34f, 0.34f)),
-    PIP_BL("Okienko ↙", Frame(0.04f, 0.61f, 0.34f, 0.34f)),
-    PIP_BR("Okienko ↘", Frame(0.62f, 0.61f, 0.34f, 0.34f)),
+    FULL(tr("Pełny kadr", "Full frame"), Frame.FULL),
+    LEFT(tr("Lewa połowa", "Left half"), Frame(0f, 0f, 0.5f, 1f)),
+    RIGHT(tr("Prawa połowa", "Right half"), Frame(0.5f, 0f, 0.5f, 1f)),
+    TOP(tr("Górna połowa", "Top half"), Frame(0f, 0f, 1f, 0.5f)),
+    BOTTOM(tr("Dolna połowa", "Bottom half"), Frame(0f, 0.5f, 1f, 0.5f)),
+    Q_TL(tr("Ćwiartka ↖", "Quarter ↖"), Frame(0f, 0f, 0.5f, 0.5f)),
+    Q_TR(tr("Ćwiartka ↗", "Quarter ↗"), Frame(0.5f, 0f, 0.5f, 0.5f)),
+    Q_BL(tr("Ćwiartka ↙", "Quarter ↙"), Frame(0f, 0.5f, 0.5f, 0.5f)),
+    Q_BR(tr("Ćwiartka ↘", "Quarter ↘"), Frame(0.5f, 0.5f, 0.5f, 0.5f)),
+    PIP_TL(tr("Okienko ↖", "Window ↖"), Frame(0.04f, 0.05f, 0.34f, 0.34f)),
+    PIP_TR(tr("Okienko ↗", "Window ↗"), Frame(0.62f, 0.05f, 0.34f, 0.34f)),
+    PIP_BL(tr("Okienko ↙", "Window ↙"), Frame(0.04f, 0.61f, 0.34f, 0.34f)),
+    PIP_BR(tr("Okienko ↘", "Window ↘"), Frame(0.62f, 0.61f, 0.34f, 0.34f)),
     ;
 
     companion object {
@@ -116,11 +119,11 @@ enum class LayoutPreset(val label: String, val frame: Frame) {
 
 /** Ekran dzielony: układ dla dwóch ujęć naraz (główna ścieżka + ścieżka nad nią). */
 enum class SplitLayout(val label: String, val main: LayoutPreset, val upper: LayoutPreset) {
-    SIDE_BY_SIDE("Obok siebie", LayoutPreset.LEFT, LayoutPreset.RIGHT),
-    STACKED("Jeden nad drugim", LayoutPreset.TOP, LayoutPreset.BOTTOM),
-    PIP("Obraz w obrazie", LayoutPreset.FULL, LayoutPreset.PIP_BR),
-    PIP_TOP("Okienko u góry", LayoutPreset.FULL, LayoutPreset.PIP_TR),
-    RESET("Bez podziału", LayoutPreset.FULL, LayoutPreset.FULL),
+    SIDE_BY_SIDE(tr("Obok siebie", "Side by side"), LayoutPreset.LEFT, LayoutPreset.RIGHT),
+    STACKED(tr("Jeden nad drugim", "Stacked"), LayoutPreset.TOP, LayoutPreset.BOTTOM),
+    PIP(tr("Obraz w obrazie", "Picture in picture"), LayoutPreset.FULL, LayoutPreset.PIP_BR),
+    PIP_TOP(tr("Okienko u góry", "Window at the top"), LayoutPreset.FULL, LayoutPreset.PIP_TR),
+    RESET(tr("Bez podziału", "No split"), LayoutPreset.FULL, LayoutPreset.FULL),
 }
 
 @Serializable
@@ -143,7 +146,31 @@ data class Transform(
 }
 
 @Serializable
-enum class Transition(val label: String) { NONE("Brak"), FADE_BLACK("Przez czerń"), FADE_WHITE("Przez biel"), ZOOM("Zoom"), SLIDE("Wjazd") }
+enum class Transition(val label: String) { NONE(tr("Brak", "None")), FADE_BLACK(tr("Przez czerń", "Through black")), FADE_WHITE(tr("Przez biel", "Through white")), ZOOM("Zoom"), SLIDE(tr("Wjazd", "Slide")) }
+
+/**
+ * Klatka kluczowa: położenie, skala, obrót i krycie klipu w chwili [atMs] od jego początku.
+ * Może leżeć poza klipem (po przycięciu) – nadal wyznacza wtedy tor ruchu.
+ */
+@Serializable
+data class Keyframe(
+    val atMs: Long,
+    val scale: Float = 1f,
+    val rotation: Float = 0f,
+    val offsetX: Float = 0f,
+    val offsetY: Float = 0f,
+    val opacity: Float = 1f,
+)
+
+/** Usuwanie jednolitego tła (zielony ekran). */
+@Serializable
+data class ChromaKey(
+    val color: Int = 0xFF00FF00.toInt(),
+    /** Zakres usuwanego koloru, 0..1. */
+    val similarity: Float = 0.35f,
+    /** Miękkość krawędzi, 0..1. */
+    val softness: Float = 0.15f,
+)
 
 /**
  * Klip na osi czasu. [startMs]/[durationMs] – położenie na osi (czas wyjściowy),
@@ -181,17 +208,69 @@ data class Clip(
     val opacity: Float = 1f,
     /** Sam dźwięk wyodrębniony z nagrania wideo (leży na ścieżce audio). */
     val audioOnly: Boolean = false,
+    /** Ruch w czasie; puste = stały kadr z [transform] i [opacity]. */
+    val keyframes: List<Keyframe> = emptyList(),
+    val chroma: ChromaKey? = null,
+    /** Plik LUT (.cube) z biblioteki aplikacji. */
+    val lut: String = "",
+    val lutStrength: Float = 1f,
+    /** Redukcja szumu tła, 0..1. */
+    val denoise: Float = 0f,
 ) {
     val endMs: Long get() = startMs + durationMs
     val sourceDurationMs: Long get() = (durationMs * speed).roundToLong()
     val sourceOutMs: Long get() = sourceInMs + sourceDurationMs
+
+    /** Położenie, skala, obrót i krycie w chwili [localMs] od początku klipu. */
+    fun poseAt(localMs: Long): Keyframe {
+        if (keyframes.isEmpty()) return Keyframe(localMs, transform.scale, transform.rotation, transform.offsetX, transform.offsetY, opacity)
+        val next = keyframes.indexOfFirst { it.atMs > localMs }
+        if (next == 0) return keyframes.first()
+        if (next < 0) return keyframes.last()
+        val a = keyframes[next - 1]
+        val b = keyframes[next]
+        val x = (localMs - a.atMs).toFloat() / (b.atMs - a.atMs)
+        val k = x * x * (3 - 2 * x)
+        fun mix(p: Float, q: Float) = p + (q - p) * k
+        return Keyframe(localMs, mix(a.scale, b.scale), mix(a.rotation, b.rotation), mix(a.offsetX, b.offsetX), mix(a.offsetY, b.offsetY), mix(a.opacity, b.opacity))
+    }
+
+    fun transformAt(localMs: Long): Transform {
+        if (keyframes.isEmpty()) return transform
+        val k = poseAt(localMs)
+        return transform.copy(scale = k.scale, rotation = k.rotation, offsetX = k.offsetX, offsetY = k.offsetY)
+    }
+
+    fun keyframeNear(localMs: Long): Keyframe? = keyframes.filter { kotlin.math.abs(it.atMs - localMs) <= KEYFRAME_SNAP_MS }.minByOrNull { kotlin.math.abs(it.atMs - localMs) }
+
+    /** Zmiana kadru w chwili [localMs]: klip z klatkami kluczowymi dostaje klatkę w tym miejscu, zwykły – stały kadr. */
+    fun withPose(localMs: Long, t: Transform, opacity: Float = poseAt(localMs).opacity): Clip =
+        if (keyframes.isEmpty()) copy(transform = t, opacity = opacity) else copy(transform = t).withKeyframe(localMs, t, opacity)
+
+    fun withKeyframe(localMs: Long, t: Transform = transformAt(localMs), opacity: Float = poseAt(localMs).opacity): Clip {
+        val old = keyframeNear(localMs)
+        val k = Keyframe(old?.atMs ?: localMs, t.scale, t.rotation, t.offsetX, t.offsetY, opacity)
+        return copy(keyframes = (keyframes.filter { it != old } + k).sortedBy { it.atMs })
+    }
+
+    /** Usunięcie ostatniej klatki zostawia jej kadr jako stały. */
+    fun withoutKeyframe(k: Keyframe): Clip {
+        val rest = keyframes - k
+        return if (rest.isEmpty()) copy(transform = transformAt(k.atMs), opacity = k.opacity, keyframes = rest) else copy(keyframes = rest)
+    }
+
+    fun shiftKeyframes(deltaMs: Long): Clip = if (keyframes.isEmpty() || deltaMs == 0L) this else copy(keyframes = keyframes.map { it.copy(atMs = it.atMs + deltaMs) })
+
+    companion object {
+        const val KEYFRAME_SNAP_MS = 60L
+    }
 }
 
 @Serializable
-enum class TitleStyle(val label: String) { PLAIN("Zwykły"), SHADOW("Cień"), BOX("Tło"), OUTLINE("Kontur"), LOWER_THIRD("Belka"), SUBTITLE("Napisy") }
+enum class TitleStyle(val label: String) { PLAIN(tr("Zwykły", "Plain")), SHADOW(tr("Cień", "Shadow")), BOX(tr("Tło", "Box")), OUTLINE(tr("Kontur", "Outline")), LOWER_THIRD(tr("Belka", "Lower third")), SUBTITLE(tr("Napisy", "Subtitles")) }
 
 @Serializable
-enum class TitleAnimation(val label: String) { NONE("Brak"), FADE("Zanikanie"), SLIDE_UP("Wjazd"), POP("Wyskok"), TYPEWRITER("Maszyna") }
+enum class TitleAnimation(val label: String) { NONE(tr("Brak", "None")), FADE(tr("Zanikanie", "Fade")), SLIDE_UP(tr("Wjazd", "Slide")), POP(tr("Wyskok", "Pop")), TYPEWRITER(tr("Maszyna", "Typewriter")) }
 
 @Serializable
 enum class TitleAlign { START, CENTER, END }
@@ -216,6 +295,8 @@ data class TitleClip(
     val align: TitleAlign = TitleAlign.CENTER,
     val animation: TitleAnimation = TitleAnimation.FADE,
     val animationMs: Long = 400,
+    /** Plik czcionki z biblioteki aplikacji; puste = systemowa. */
+    val font: String = "",
 ) {
     val endMs: Long get() = startMs + durationMs
 }
@@ -240,7 +321,7 @@ enum class AspectRatio(val label: String, val w: Int, val h: Int) {
 
 /** Tło kadru tam, gdzie obraz go nie wypełnia (np. pionowe nagranie w poziomym filmie). */
 @Serializable
-enum class BackgroundMode(val label: String) { BLACK("Czarne"), COLOR("Kolor"), BLUR("Rozmyte wideo") }
+enum class BackgroundMode(val label: String) { BLACK(tr("Czarne", "Black")), COLOR(tr("Kolor", "Color")), BLUR(tr("Rozmyte wideo", "Blurred video")) }
 
 /** Parametry sekwencji: proporcje, rozdzielczość (krótszy bok), klatkaż i tło. */
 @Serializable
@@ -262,7 +343,7 @@ data class SequenceSettings(
 @Serializable
 data class Project(
     val id: String = newId(),
-    val name: String = "Nowy projekt",
+    val name: String = tr("Nowy projekt", "New project"),
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     val settings: SequenceSettings = SequenceSettings(),
@@ -294,10 +375,10 @@ data class Project(
         const val MAIN_TRACK = "v1"
 
         fun defaultTracks() = listOf(
-            Track(MAIN_TRACK, TrackKind.VIDEO, "Wideo 1"),
-            Track("v2", TrackKind.VIDEO, "Wideo 2"),
-            Track("a1", TrackKind.AUDIO, "Dźwięk 1"),
-            Track("a2", TrackKind.AUDIO, "Muzyka"),
+            Track(MAIN_TRACK, TrackKind.VIDEO, tr("Wideo 1", "Video 1")),
+            Track("v2", TrackKind.VIDEO, tr("Wideo 2", "Video 2")),
+            Track("a1", TrackKind.AUDIO, tr("Dźwięk 1", "Audio 1")),
+            Track("a2", TrackKind.AUDIO, tr("Muzyka", "Music")),
         )
     }
 }

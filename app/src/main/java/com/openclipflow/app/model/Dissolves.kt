@@ -110,7 +110,7 @@ object Dissolves {
                 transitionOut = if (jOut != null) Transition.NONE else c.transitionOut,
                 audioFadeInMs = max(c.audioFadeInMs, jIn?.total ?: 0),
                 audioFadeOutMs = max(c.audioFadeOutMs, jOut?.total ?: 0),
-            )
+            ).shiftKeyframes(c.startMs - start)
             Item(c, render, layer, jIn, jOut)
         }
     }

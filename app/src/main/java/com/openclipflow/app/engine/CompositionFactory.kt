@@ -25,6 +25,7 @@ import androidx.media3.effect.Presentation
 import com.openclipflow.app.model.BackgroundMode
 import com.openclipflow.app.model.Clip
 import com.openclipflow.app.model.Dissolves
+import com.openclipflow.app.model.HdrMode
 import com.openclipflow.app.model.MediaAsset
 import com.openclipflow.app.model.MediaKind
 import com.openclipflow.app.model.Project
@@ -74,6 +75,7 @@ object CompositionFactory {
         multiLayer: Boolean = true,
         includeTitles: Boolean = true,
         audioOnly: Boolean = false,
+        hdr: HdrMode = HdrMode.KEEP,
     ): Built? {
         val total = project.durationMs
         if (total <= 0) return null
@@ -82,6 +84,7 @@ object CompositionFactory {
         val h = seq.height
         val main = project.mainTrack
 
+        val voice = TimelineOps.voiceWindows(project)
         val sequences = mutableListOf<EditedMediaItemSequence>()
         val inputs = mutableListOf<Input>()
         // Przenikania: główna ścieżka jako dwie warstwy (montaż A/B).
@@ -117,7 +120,7 @@ object CompositionFactory {
 
         project.audioTracks.filter { !it.muted }.forEach { t ->
             val segs = TimelineOps.segments(project, t.id) { c -> !c.muted }
-            if (segs.any { it is Segment.Item }) sequences += audioSequence(project, t, segs)
+            if (segs.any { it is Segment.Item }) sequences += audioSequence(project, t, segs, if (t.duck) voice else emptyList())
         }
         if (audioOnly) {
             // Sam dźwięk: cisza o długości projektu + dźwięk głównej ścieżki obrazu.
@@ -138,6 +141,9 @@ object CompositionFactory {
 
         val builder = Composition.Builder(sequences)
         val videoCount = if (audioOnly) 0 else inputs.size
+        // LUT i składanie warstw działają tylko w SDR – nagranie HDR trzeba wtedy przeliczyć.
+        val sdrOnly = inputs.size > 1 || project.clips.any { it.lut.isNotEmpty() || it.chroma != null }
+        if (!audioOnly && (hdr == HdrMode.SDR || sdrOnly)) builder.setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
         if (!audioOnly && inputs.size > 1) builder.setVideoCompositorSettings(LayerCompositor(project, inputs, w, h))
         if (!audioOnly && includeTitles && project.titles.isNotEmpty()) {
             builder.setEffects(Effects(ImmutableList.of(), ImmutableList.of<Effect>(OverlayEffect(ImmutableList.of<androidx.media3.effect.TextureOverlay>(TitlesOverlay(project.titles))))))
@@ -150,7 +156,7 @@ object CompositionFactory {
      * głównej ścieżki wypełniająca cały kadr. Rozmycie liczone w małej rozdzielczości – tanio.
      */
     private fun backgroundSequence(context: Context, p: Project, totalMs: Long, w: Int, h: Int, fps: Int): EditedMediaItemSequence? {
-        val b = EditedMediaItemSequence.Builder(ImmutableSet.of(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_VIDEO))
+        val b = EditedMediaItemSequence.Builder(ImmutableSet.of(C.TRACK_TYPE_VIDEO))
         when (p.settings.backgroundMode) {
             BackgroundMode.BLACK -> return null
             BackgroundMode.COLOR -> {
@@ -205,8 +211,13 @@ object CompositionFactory {
     private fun layerSegments(items: List<Dissolves.Item>, layer: Int, padToMs: Long): List<Segment> =
         Dissolves.segments(items, layer, padToMs).map { (dur, item) -> if (item == null) Segment.Gap(dur) else Segment.Item(item.render) }
 
+    private fun audible(p: Project, c: Clip) = !c.muted && p.track(c.trackId)?.muted != true && p.asset(c.assetId)?.hasAudio == true
+
     private fun videoSequence(p: Project, track: Track, segs: List<Segment>, w: Int, h: Int, fps: Int, overlay: Boolean): EditedMediaItemSequence {
-        val b = EditedMediaItemSequence.Builder(ImmutableSet.of(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_VIDEO))
+        // Ciszę dla ujęć bez dźwięku Media3 dorabia tylko tam, gdzie trzeba: przy kilku ścieżkach naraz
+        // to dorabianie ma wyścig, który potrafi przerwać eksport na samym początku (patrz Exporter).
+        val sound = segs.any { it is Segment.Item && audible(p, it.clip) } || (track.id == p.mainTrack.id && p.clips.none { audible(p, it) })
+        val b = EditedMediaItemSequence.Builder(if (sound) ImmutableSet.of(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_VIDEO) else ImmutableSet.of(C.TRACK_TYPE_VIDEO))
         segs.forEach { s ->
             when (s) {
                 is Segment.Gap -> b.addGap(s.durationMs * 1000)
@@ -219,7 +230,7 @@ object CompositionFactory {
         return b.build()
     }
 
-    private fun audioSequence(p: Project, track: Track, segs: List<Segment>): EditedMediaItemSequence {
+    private fun audioSequence(p: Project, track: Track, segs: List<Segment>, voice: List<LongRange> = emptyList()): EditedMediaItemSequence {
         val b = EditedMediaItemSequence.Builder(ImmutableSet.of(C.TRACK_TYPE_AUDIO))
         segs.forEach { s ->
             when (s) {
@@ -234,7 +245,7 @@ object CompositionFactory {
                                 .setDurationUs(asset.durationMs * 1000)
                                 .setRemoveVideo(true)
                                 .applySpeed(s.clip)
-                                .setEffects(Effects(audioProcessors(s.clip, track), ImmutableList.of()))
+                                .setEffects(Effects(audioProcessors(s.clip, track, voice), ImmutableList.of()))
                                 .build(),
                         )
                     }
@@ -283,13 +294,19 @@ object CompositionFactory {
     }
 
     /** Głośność (z podbiciem powyżej 100%) i wyciszenia na początku i końcu klipu. */
-    private fun audioProcessors(clip: Clip, track: Track): ImmutableList<AudioProcessor> {
+    private fun audioProcessors(clip: Clip, track: Track, voice: List<LongRange> = emptyList()): ImmutableList<AudioProcessor> {
         val list = ImmutableList.builder<AudioProcessor>()
+        if (clip.denoise > 0.01f) list.add(NoiseReducer(clip.denoise))
         val volume = if (track.muted) 0f else clip.volume.coerceIn(0f, 2f)
         val durUs = clip.durationMs * 1000
         val fadeIn = min(clip.audioFadeInMs * 1000, durUs / 2)
         val fadeOut = min(clip.audioFadeOutMs * 1000, durUs / 2)
-        if (volume < 0.999f || fadeIn > 1 || fadeOut > 1) {
+        val rampMs = DuckedGain.RAMP_US / 1000
+        val ducked = voice.filter { it.first < clip.endMs + rampMs && it.last > clip.startMs - rampMs }
+            .map { (it.first - clip.startMs) * 1000..(it.last - clip.startMs) * 1000 }
+        if (ducked.isNotEmpty()) {
+            list.add(GainProcessor(DuckedGain(min(volume, 1f), durUs, fadeIn, fadeOut, ducked)))
+        } else if (volume < 0.999f || fadeIn > 1 || fadeOut > 1) {
             val gain = DefaultGainProvider.Builder(min(volume, 1f))
             if (fadeIn > 1) gain.addFadeAt(0, fadeIn) { i, n -> min(volume, 1f) * DefaultGainProvider.FADE_IN_EQUAL_POWER.getGainFactorAt(i, n) }
             if (fadeOut > 1) gain.addFadeAt(durUs - fadeOut, fadeOut) { i, n -> min(volume, 1f) * DefaultGainProvider.FADE_OUT_EQUAL_POWER.getGainFactorAt(i, n) }
@@ -349,7 +366,7 @@ object CompositionFactory {
                         clip.transitionIn != com.openclipflow.app.model.Transition.NONE,
                         clip.transitionOut != com.openclipflow.app.model.Transition.NONE,
                     )
-                    alpha(clip.opacity * level)
+                    alpha(clip.poseAt(local / 1000).opacity * level)
                 }
             }
         }
